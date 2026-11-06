@@ -1,0 +1,9 @@
+@import "tailwindcss";
+
+@theme {
+  /* Khai báo 4 tông màu chuẩn từ Logo */
+  --color-brand-mint: #90EE90;   /* Xanh lá mạ */
+  --color-brand-black: #000000;  /* Đen */
+  --color-brand-gray: #F3F4F6;   /* Xám nhạt */
+  --color-brand-white: #FFFFFF;  /* Trắng */
+}
