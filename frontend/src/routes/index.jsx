@@ -1,53 +1,41 @@
 import { createBrowserRouter, Navigate } from 'react-router-dom';
 import MainLayout from '../layouts/MainLayout';
 
-// Import các trang (đảm bảo bạn đã tạo các file này trong thư mục pages)
 import ChatPage from '../pages/ChatPage';
 import TaskPage from '../pages/TaskPage';
 import ProfilePage from '../pages/ProfilePage';
 import AdminSettingsPage from '../pages/AdminSettingsPage';
+import LoginPage from '../pages/LoginPage'; // Đảm bảo đã tạo file này
+import DashboardPage from '../pages/DashboardPage';
+import AnnouncementsPage from '../pages/AnnouncementsPage';
+import CalendarPage from '../pages/CalendarPage';
+import DocumentPage from '../pages/DocumentPage';
 
 export const router = createBrowserRouter([
+  // 1. TRANG LOGIN (Nằm ngoài MainLayout, không có Sidebar)
+  {
+    path: '/login',
+    element: <LoginPage />,
+  },
+  
+  // 2. CÁC TRANG CHÍNH (Nằm trong MainLayout, có Sidebar)
   {
     path: '/',
     element: <MainLayout />, 
     children: [
-      // 1. Khi vào trang chủ (/), tự động chuyển hướng sang /chat
-      { 
-        index: true, 
-        element: <Navigate to="/chat" replace /> 
-      },
+      { index: true, element: <Navigate to="/dashboard" replace /> }, // Vào trang chủ tự chuyển sang Dashboard
       
-      // 2. Trang 3: Trò chuyện nội bộ
-      { 
-        path: 'chat', 
-        element: <ChatPage /> 
-      },
+      { path: 'dashboard', element: <DashboardPage /> },
+      { path: 'chat', element: <ChatPage /> },
+      { path: 'tasks', element: <TaskPage /> },
+      { path: 'calendar', element: <CalendarPage /> },
+      { path: 'documents', element: <DocumentPage /> },
+      { path: 'announcements', element: <AnnouncementsPage /> },
+      { path: 'profile', element: <ProfilePage /> },
+      { path: 'admin/settings', element: <AdminSettingsPage /> },
       
-      // 3. Trang 4: Quản lý công việc
-      { 
-        path: 'tasks', 
-        element: <TaskPage /> 
-      },
-      
-      // 4. Trang 7: Hồ sơ cá nhân
-      { 
-        path: 'profile', 
-        element: <ProfilePage /> 
-      },
-      
-      // 5. Trang 8: Quản trị hệ thống (Chỉ Admin mới được vào)
-      // Tạm thời chưa chặn quyền, khi nào nối Backend sẽ bọc bằng <RoleRoute allowedRoles={['admin']}>
-      { 
-        path: 'admin/settings', 
-        element: <AdminSettingsPage /> 
-      },
-
-      // 6. Bắt các đường dẫn không tồn tại (404) -> Đá về trang chat
-      { 
-        path: '*', 
-        element: <Navigate to="/chat" replace /> 
-      }
+      // Bắt các đường dẫn không tồn tại (Luôn để cuối cùng)
+      { path: '*', element: <Navigate to="/dashboard" replace /> },
     ],
   },
 ]);
