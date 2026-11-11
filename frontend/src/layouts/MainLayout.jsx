@@ -2,7 +2,8 @@ import { useState } from 'react';
 import { Layout, Menu, Avatar, Dropdown, Badge, Input, Tooltip, Switch, Button } from 'antd';
 import { 
   MessageOutlined, ProjectOutlined, SettingOutlined, UserOutlined, 
-  SearchOutlined, BellOutlined, LogoutOutlined, DownOutlined, PlusOutlined, MoonOutlined, SunOutlined
+  SearchOutlined, BellOutlined, LogoutOutlined, DownOutlined, PlusOutlined, MoonOutlined, SunOutlined,
+  DashboardOutlined, CalendarOutlined, FolderOutlined
 } from '@ant-design/icons';
 import { Outlet, useNavigate, useLocation } from 'react-router-dom';
 import { mockCurrentUser } from '../mocks/data';
@@ -18,12 +19,16 @@ export default function MainLayout() {
 
   // Menu Sidebar (Đã dịch sang tiếng Anh)
   const menuItems = [
-    { key: '/chat', icon: <MessageOutlined />, label: 'Internal Chat' },
-    { key: '/tasks', icon: <ProjectOutlined />, label: 'Task Management' },
-    { key: '/profile', icon: <UserOutlined />, label: 'My Profile' },
-    { type: 'divider' },
-    { key: '/admin/settings', icon: <SettingOutlined />, label: 'Admin Settings' },
-  ];
+  { key: '/dashboard', icon: <DashboardOutlined />, label: 'Dashboard' },
+  { key: '/chat', icon: <MessageOutlined />, label: 'Internal Chat' },
+  { key: '/tasks', icon: <ProjectOutlined />, label: 'Task Management' },
+  { key: '/calendar', icon: <CalendarOutlined />, label: 'Company Calendar' },
+  { key: '/documents', icon: <FolderOutlined />, label: 'Documents' },
+  { key: '/announcements', icon: <BellOutlined />, label: 'Announcements' },
+  { type: 'divider' }, // Dấu gạch ngang phân cách
+  { key: '/profile', icon: <UserOutlined />, label: 'My Profile' },
+  { key: '/admin/settings', icon: <SettingOutlined />, label: 'Admin Settings' },
+];
 
   // Menu Dropdown Avatar
   const userMenuItems = [
