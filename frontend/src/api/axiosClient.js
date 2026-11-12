@@ -16,7 +16,14 @@ axiosClient.interceptors.request.use((config) => {
 axiosClient.interceptors.response.use(
   (response) => response,
   (error) => {
-    if (error.response && (error.response.status === 401 || error.response.status === 403)) {
+    const requestUrl = error.config?.url?.split('?')[0];
+    const isLoginRequest = requestUrl?.endsWith('/auth/login');
+
+    if (
+      error.response &&
+      (error.response.status === 401 || error.response.status === 403) &&
+      !isLoginRequest
+    ) {
       // Token hết hạn hoặc sai -> Xóa token và đá về Login
       localStorage.removeItem('token');
       localStorage.removeItem('user');

@@ -27,6 +27,7 @@ export default function LoginPage() {
       navigate('/chat');
     } catch (error) {
       const errData = error.response?.data;
+      setAttemptsLeft(null);
       
       if (error.response?.status === 429) {
         // Xử lý đếm ngược 30s
@@ -44,9 +45,8 @@ export default function LoginPage() {
         }, 1000);
       } else {
         message.error(errData?.message || 'Đăng nhập thất bại. Vui lòng kiểm tra lại!');
-      if (error.response?.status === 401) {
-           // Đếm ngược số lần thử (tạm tính ở client)
-           setAttemptsLeft((prev) => (prev !== null ? prev - 1 : 2)); 
+        if (error.response?.status === 401) {
+          setAttemptsLeft(errData?.attemptsRemaining ?? null);
         }
       }
     } finally {
@@ -237,9 +237,9 @@ export default function LoginPage() {
                 />
               </Form.Item>
               {attemptsLeft !== null && attemptsLeft > 0 && (
-                <div className="mb-4 -mt-2 text-[12px] font-bold text-red-500 animate-pulse">
-                  ⚠️ Warning: You have {attemptsLeft} {attemptsLeft === 1 ? 'attempt' : 'attempts'} remaining.
-                </div>
+                <div className="mb-4 -mt-2 text-[12px] font-bold text-red-500">
+              ⚠️ You have {attemptsLeft} attempts remaining.
+              </div>
               )}
               <Form.Item className="mb-5">
                 <Checkbox className="text-xs font-medium text-gray-500">Remember this device<span className="ml-1 text-gray-400">(30 days)</span></Checkbox>

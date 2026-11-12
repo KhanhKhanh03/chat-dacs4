@@ -8,12 +8,12 @@ const login = async (req, res) => {
   try {
     const user = await User.findOne({ employeeId });
     if (!user) {
-      return res.status(401).json({ message: 'Mã nhân viên hoặc mật khẩu không đúng.' });
+      return res.status(401).json({ message: 'Employee ID or password is incorrect.' });
     }
 
     // 1. Kiểm tra tài khoản có bị khóa vĩnh viễn (do admin khóa) không
     if (user.status === 'locked') {
-      return res.status(403).json({ message: 'Tài khoản của bạn đã bị vô hiệu hóa. Liên hệ Admin.' });
+      return res.status(403).json({ message: 'Your account has been disabled. Please contact Admin.' });
     }
 
     // 2. Kiểm tra thời gian khóa 30s (nếu có)
@@ -26,7 +26,7 @@ const login = async (req, res) => {
     if (user.lockUntil && user.lockUntil > Date.now()) {
       const remainingTime = Math.ceil((user.lockUntil - Date.now()) / 1000);
       return res.status(429).json({ 
-        message: `Bạn đã nhập sai quá 3 lần. Vui lòng thử lại sau ${remainingTime} giây!`,
+        message: `You have entered the wrong password 3 times. Please try again after ${remainingTime} seconds!`,
         lockoutTime: remainingTime
       });
     }
@@ -35,25 +35,26 @@ const login = async (req, res) => {
     const isMatch = await bcrypt.compare(password, user.password);
     
     if (!isMatch) {
-      // Tăng số lần sai
-      user.loginAttempts = (user.loginAttempts || 0) + 1;
-      
-      // Nếu sai từ 3 lần trở lên
-      if (user.loginAttempts >= 3) {
-        user.lockUntil = new Date(Date.now() + 30 * 1000); // Khóa 30 giây
-        user.loginAttempts = 0; // Reset lại đếm
-        await user.save();
-        return res.status(429).json({ 
-          message: 'Bạn đã nhập sai 3 lần. Tài khoản bị khóa 30 giây!',
-          lockoutTime: 30
-        });
-      }
+  user.loginAttempts = (user.loginAttempts || 0) + 1;
 
-      await user.save();
-      return res.status(401).json({ 
-        message: `Mã nhân viên hoặc mật khẩu không đúng. Bạn còn ${3 - user.loginAttempts} lần thử.` 
-      });
-    }
+  if (user.loginAttempts >= 3) {
+    user.lockUntil = new Date(Date.now() + 30 * 1000);
+    user.loginAttempts = 0;
+    await user.save();
+
+    return res.status(429).json({
+      message: 'You have entered the wrong password 3 times. Your account is locked for 30 seconds!',
+      lockoutTime: 30
+    });
+  }
+
+  await user.save();
+
+  return res.status(401).json({
+    message: `Employee ID or password is incorrect. You have ${3 - user.loginAttempts} attempts remaining.`,
+    attemptsRemaining: 3 - user.loginAttempts
+  });
+}
 
     // 4. Đăng nhập thành công -> Reset số lần sai, cập nhật lastLogin
     user.loginAttempts = 0;
@@ -71,13 +72,13 @@ const login = async (req, res) => {
     // 6. Trả về thông tin (ẩn password)
     const { password: _, ...userInfo } = user._doc;
     res.status(200).json({ 
-      message: 'Đăng nhập thành công!',
+      message: 'Login successful!',
       token,
       user: userInfo
     });
 
   } catch (error) {
-    res.status(500).json({ message: 'Lỗi Server', error: error.message });
+    res.status(500).json({ message: 'Server Error', error: error.message });
   }
 };
 
@@ -86,7 +87,7 @@ const getMe = async (req, res) => {
     const user = await User.findById(req.user.id).select('-password').populate('department');
     res.status(200).json(user);
   } catch (error) {
-    res.status(500).json({ message: 'Lỗi Server', error: error.message });
+    res.status(500).json({ message: 'Server Error', error: error.message });
   }
 };
 
