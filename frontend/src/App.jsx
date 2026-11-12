@@ -1,33 +1,16 @@
 import { RouterProvider } from 'react-router-dom';
 import { ConfigProvider, App as AntApp } from 'antd';
-import enUS from 'antd/locale/en_US'; // Chuyển sang tiếng Anh
+import viVN from 'antd/locale/vi_VN';
 import { router } from './routes';
-
-const theme = {
-  token: {
-    colorPrimary: '#90EE90', // Mint green
-    colorText: '#000000',
-    fontFamily: "'Inter', sans-serif",
-    borderRadius: 8,
-  },
-  components: {
-    Button: {
-      colorPrimary: '#90EE90',
-      colorPrimaryHover: '#7cd67c',
-      colorTextLightSolid: '#000000', // Chữ đen trên nền xanh
-    },
-    Menu: {
-      itemSelectedBg: '#90EE90',
-      itemSelectedColor: '#000000',
-    },
-  },
-};
+import { AuthProvider } from './contexts/AuthContext'; // Import
 
 function App() {
   return (
-    <ConfigProvider locale={enUS} theme={theme}>
+    <ConfigProvider locale={viVN} theme={{ token: { colorPrimary: '#90EE90' } }}>
       <AntApp className="h-full">
-        <RouterProvider router={router} />
+        <AuthProvider>
+          <RouterProvider router={router} />
+        </AuthProvider>
       </AntApp>
     </ConfigProvider>
   );

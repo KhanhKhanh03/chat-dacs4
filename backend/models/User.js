@@ -81,6 +81,8 @@ const userSchema = new mongoose.Schema(
       type: Date,
       default: null,
     },
+    loginAttempts: { type: Number, default: 0 },
+    lockUntil: { type: Date, default: null },
   },
   {
     timestamps: true, // Tự động tạo createdAt và updatedAt
