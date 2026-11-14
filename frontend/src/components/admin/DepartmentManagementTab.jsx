@@ -5,7 +5,7 @@ import {
 } from 'antd';
 import { 
   PlusOutlined, EditOutlined, UserSwitchOutlined, TeamOutlined, 
-  DeleteOutlined, FileExcelOutlined 
+  DeleteOutlined, FileExcelOutlined, SearchOutlined 
 } from '@ant-design/icons';
 import axios from 'axios';
 import dayjs from 'dayjs';
@@ -21,7 +21,10 @@ export default function DepartmentManagementTab() {
   const [editingDept, setEditingDept] = useState(null);
   const [form] = Form.useForm();
 
-  // Fetch dữ liệu
+  // State cho tìm kiếm
+  const [searchText, setSearchText] = useState('');
+
+  // Fetch data
   useEffect(() => {
     fetchData();
   }, []);
@@ -35,11 +38,11 @@ export default function DepartmentManagementTab() {
       setDepartments(dRes.data);
       setUsers(uRes.data);
     } catch (err) {
-      message.error('Lỗi tải dữ liệu từ Server');
+      message.error('Error loading data from server');
     }
   };
 
-  // Mở Modal
+  // Open Modal
   const handleOpenModal = (dept = null) => {
     setEditingDept(dept);
     if (dept) {
@@ -53,67 +56,81 @@ export default function DepartmentManagementTab() {
     setIsModalVisible(true);
   };
 
-  // Lưu thông tin
+  // Save
   const handleSave = async (values) => {
     try {
+      const config = { headers: { 'x-user-id': '6af488c31c02dfd960c13655' } };
       if (editingDept) {
-        await axios.put(`${API_URL}/departments/${editingDept._id}`, values);
-        message.success('Cập nhật phòng ban thành công!');
+        await axios.put(`${API_URL}/departments/${editingDept._id}`, values, config);
+        message.success('Department updated successfully!');
       } else {
-        await axios.post(`${API_URL}/departments`, values);
-        message.success('Tạo phòng ban thành công!');
+        await axios.post(`${API_URL}/departments`, values, config);
+        message.success('Department created successfully!');
       }
       setIsModalVisible(false);
       fetchData();
     } catch (err) {
-      message.error(err.response?.data?.message || 'Có lỗi xảy ra!');
+      message.error(err.response?.data?.message || 'An error occurred!');
     }
   };
 
-  // Xóa phòng ban
+  // Delete
   const handleDelete = async (id) => {
     try {
-      await axios.delete(`${API_URL}/departments/${id}`);
-      message.success('Xóa phòng ban thành công!');
+      const config = { headers: { 'x-user-id': '6af488c31c02dfd960c13655' } };
+      await axios.delete(`${API_URL}/departments/${id}`, config);
+      message.success('Department deleted successfully!');
       fetchData();
     } catch (err) {
-      message.error('Lỗi khi xóa phòng ban');
+      message.error('Error deleting department');
     }
   };
 
-  // Xuất file Excel
+  // Export Excel
   const exportToExcel = () => {
-    const dataToExport = departments.map(d => ({
-      'Tên Phòng Ban': d.name,
-      'Mã Code': d.code,
-      'Trưởng Phòng': d.manager?.fullName || 'Chưa có',
-      'Số Nhân Viên': users.filter(u => u.department?._id === d._id).length,
-      'Ngày Tạo': dayjs(d.createdAt).format('DD/MM/YYYY HH:mm'),
-      'Mô Tả': d.description || 'Không có'
+    const dataToExport = filteredDepartments.map(d => ({
+      'Department Name': d.name,
+      'Code': d.code,
+      'Manager': d.manager?.fullName || 'Vacant',
+      'Total Employees': users.filter(u => u.department?._id === d._id).length,
+      'Created At': dayjs(d.createdAt).format('DD/MM/YYYY HH:mm'),
+      'Description': d.description || 'No description'
     }));
 
     const ws = XLSX.utils.json_to_sheet(dataToExport);
     const wb = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb, ws, "Departments");
-    XLSX.writeFile(wb, `Danh_Sach_Phong_Ban_${dayjs().format('DD-MM-YYYY')}.xlsx`);
+    XLSX.writeFile(wb, `Department_List_${dayjs().format('DD-MM-YYYY')}.xlsx`);
   };
 
-  // Cấu hình cột cho Bảng
+  // LOGIC: Lọc User được chọn làm Manager
+  const getEligibleManagers = () => {
+    if (!editingDept) return users.filter(u => u.role === 'admin' || u.role === 'manager' || !u.department);
+    return users.filter(u => u.role === 'admin' || u.department?._id === editingDept._id);
+  };
+
+  // === BỘ LỌC TÌM KIẾM ===
+  const filteredDepartments = departments.filter(d => 
+    d.name.toLowerCase().includes(searchText.toLowerCase()) || 
+    d.code.toLowerCase().includes(searchText.toLowerCase())
+  );
+
+  // Table Columns
   const columns = [
     {
-      title: <span className="font-black text-gray-500 uppercase text-xs">Tên Phòng Ban</span>,
+      title: <span className="font-black text-gray-500 uppercase text-xs">Department Name</span>,
       dataIndex: 'name',
       key: 'name',
       render: (text) => <span className="font-bold text-black">{text}</span>
     },
     {
-      title: <span className="font-black text-gray-500 uppercase text-xs">Mã Code</span>,
+      title: <span className="font-black text-gray-500 uppercase text-xs">Code</span>,
       dataIndex: 'code',
       key: 'code',
       render: (text) => <span className="font-semibold text-gray-600 bg-gray-100 px-2 py-1 rounded">{text}</span>
     },
     {
-      title: <span className="font-black text-gray-500 uppercase text-xs">Trưởng Phòng</span>,
+      title: <span className="font-black text-gray-500 uppercase text-xs">Manager</span>,
       key: 'manager',
       render: (_, r) => (
         r.manager ? (
@@ -121,12 +138,12 @@ export default function DepartmentManagementTab() {
             <UserSwitchOutlined /> {r.manager.fullName}
           </span>
         ) : (
-          <span className="text-gray-400 italic">Chưa bổ nhiệm</span>
+          <span className="text-gray-400 italic">Vacant</span>
         )
       )
     },
     {
-      title: <span className="font-black text-gray-500 uppercase text-xs">Số Nhân Viên</span>,
+      title: <span className="font-black text-gray-500 uppercase text-xs">Employees</span>,
       key: 'memberCount',
       render: (_, r) => (
         <span className="font-bold text-black flex items-center gap-1">
@@ -135,23 +152,13 @@ export default function DepartmentManagementTab() {
       )
     },
     {
-      title: <span className="font-black text-gray-500 uppercase text-xs">Ngày Tạo</span>,
+      title: <span className="font-black text-gray-500 uppercase text-xs">Created At</span>,
       dataIndex: 'createdAt',
       key: 'createdAt',
       render: (date) => <span className="text-gray-600 font-medium">{dayjs(date).format('DD/MM/YYYY HH:mm')}</span>
     },
     {
-      title: <span className="font-black text-gray-500 uppercase text-xs">Mô Tả</span>,
-      dataIndex: 'description',
-      key: 'description',
-      render: (text) => (
-        <Tooltip title={text}>
-          <span className="text-gray-500 line-clamp-1">{text || 'Không có mô tả'}</span>
-        </Tooltip>
-      )
-    },
-    {
-      title: <span className="font-black text-gray-500 uppercase text-xs">Hành Động</span>,
+      title: <span className="font-black text-gray-500 uppercase text-xs">Actions</span>,
       key: 'action',
       render: (_, r) => (
         <Space>
@@ -159,22 +166,22 @@ export default function DepartmentManagementTab() {
             type="text" 
             icon={<EditOutlined className="text-black" />} 
             onClick={() => handleOpenModal(r)} 
-            title="Chỉnh sửa"
+            title="Edit"
           />
           
           <Popconfirm
-            title="Xóa phòng ban này?"
-            description="Toàn bộ nhân viên sẽ bị gỡ khỏi phòng ban."
+            title="Delete this department?"
+            description="All employees will be removed from this department."
             onConfirm={() => handleDelete(r._id)}
-            okText="Xóa"
-            cancelText="Hủy"
+            okText="Delete"
+            cancelText="Cancel"
             okButtonProps={{ danger: true, className: 'font-bold' }}
             cancelButtonProps={{ className: 'font-bold' }}
           >
             <Button 
               type="text" 
               icon={<DeleteOutlined className="text-red-500" />} 
-              title="Xóa"
+              title="Delete"
             />
           </Popconfirm>
         </Space>
@@ -185,14 +192,24 @@ export default function DepartmentManagementTab() {
   return (
     <Card bordered={false} className="shadow-sm rounded-2xl border-2 border-gray-200">
       
-      {/* Header của Tab */}
-      <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4 mb-6">
+      {/* Header & Search */}
+      <div className="flex flex-col xl:flex-row justify-between items-start xl:items-center gap-4 mb-6">
         <div>
-          <h2 className="text-xl font-black text-black">Danh sách Phòng Ban</h2>
-          <p className="text-gray-500 text-sm mt-1">Quản lý cơ cấu tổ chức và bổ nhiệm trưởng phòng.</p>
+          <h2 className="text-xl font-black text-black">Department List</h2>
+          <p className="text-gray-500 text-sm mt-1">Manage organizational structure and assign managers.</p>
         </div>
         
-        <div className="flex gap-3 w-full md:w-auto">
+        <div className="flex flex-wrap gap-3 w-full xl:w-auto">
+          {/* Thanh tìm kiếm */}
+          <Input 
+            placeholder="Search by department name or code..." 
+            prefix={<SearchOutlined className="text-gray-400" />} 
+            value={searchText} 
+            onChange={e => setSearchText(e.target.value)} 
+            className="w-full md:w-64 rounded-xl h-10" 
+            allowClear
+          />
+
           <Button 
             icon={<FileExcelOutlined />} 
             onClick={exportToExcel} 
@@ -200,34 +217,35 @@ export default function DepartmentManagementTab() {
           >
             Export Excel
           </Button>
+          
           <Button 
             type="primary" 
             icon={<PlusOutlined />} 
             onClick={() => handleOpenModal()} 
             className="flex-1 md:flex-none bg-black text-brand-mint font-bold rounded-xl h-10 px-5 hover:bg-gray-800 border-none"
           >
-            Tạo Phòng Ban
+            Create Department
           </Button>
         </div>
       </div>
 
-      {/* Bảng Dữ liệu */}
+      {/* Table */}
       <Table 
         columns={columns} 
-        dataSource={departments} 
+        dataSource={filteredDepartments} 
         rowKey="_id" 
-        pagination={{ pageSize: 8 }} 
+        pagination={{ pageSize: 20, showSizeChanger: false }}
         className="border border-gray-100 rounded-xl overflow-hidden"
       />
 
-      {/* Modal Thêm/Sửa Phòng Ban */}
+      {/* Create/Edit Modal */}
       <Modal
-        title={<span className="text-xl font-black text-black">{editingDept ? 'Chỉnh sửa Phòng Ban' : 'Tạo Phòng Ban Mới'}</span>}
+        title={<span className="text-xl font-black text-black">{editingDept ? 'Edit Department' : 'Create New Department'}</span>}
         open={isModalVisible}
         onCancel={() => setIsModalVisible(false)}
         onOk={() => form.submit()}
-        okText={editingDept ? 'Lưu thay đổi' : 'Tạo phòng ban'}
-        cancelText="Hủy"
+        okText={editingDept ? 'Save Changes' : 'Create Department'}
+        cancelText="Cancel"
         width={600}
         okButtonProps={{ className: 'bg-black text-brand-mint font-bold h-10 border-none' }}
         cancelButtonProps={{ className: 'h-10 font-bold' }}
@@ -237,36 +255,35 @@ export default function DepartmentManagementTab() {
           <div className="grid grid-cols-2 gap-4">
             <Form.Item 
               name="name" 
-              label={<span className="font-bold">Tên Phòng Ban *</span>} 
-              rules={[{ required: true, message: 'Vui lòng nhập tên phòng ban!' }]}
+              label={<span className="font-bold">Department Name *</span>} 
+              rules={[{ required: true, message: 'Please enter department name!' }]}
             >
-              <Input className="h-10 rounded-lg" placeholder="VD: Khối Công Nghệ" />
+              <Input className="h-10 rounded-lg" placeholder="e.g. IT Department" />
             </Form.Item>
 
             <Form.Item 
               name="code" 
-              label={<span className="font-bold">Mã Code *</span>} 
-              rules={[{ required: true, message: 'Vui lòng nhập mã code!' }]}
+              label={<span className="font-bold">Department Code *</span>} 
+              rules={[{ required: true, message: 'Please enter department code!' }]}
             >
-              <Input className="h-10 rounded-lg" placeholder="VD: IT, HR, SALES" />
+              <Input className="h-10 rounded-lg" placeholder="e.g. IT, HR" />
             </Form.Item>
           </div>
 
-          {/* Chọn Trưởng Phòng (Có thanh tìm kiếm) */}
           <Form.Item 
             name="managerId" 
-            label={<span className="font-bold">Trưởng Phòng (Tùy chọn)</span>}
+            label={<span className="font-bold">Manager (Optional)</span>}
           >
             <Select 
               className="h-10"
               allowClear 
-              placeholder="Tìm và chọn nhân viên làm trưởng phòng..."
+              placeholder="Select a manager from this department or Admin..."
               showSearch 
               optionFilterProp="children"
             >
-              {users.map(u => (
+              {getEligibleManagers().map(u => (
                 <Option key={u._id} value={u._id}>
-                  {u.fullName} ({u.employeeId}) - {u.department?.name}
+                  {u.fullName} ({u.employeeId}) - {u.role.toUpperCase()}
                 </Option>
               ))}
             </Select>
@@ -274,14 +291,13 @@ export default function DepartmentManagementTab() {
 
           <Form.Item 
             name="description" 
-            label={<span className="font-bold">Mô Tả (Tùy chọn)</span>}
+            label={<span className="font-bold">Description (Optional)</span>}
           >
-            <Input.TextArea rows={3} className="rounded-lg" placeholder="Chức năng, nhiệm vụ của phòng ban..." />
+            <Input.TextArea rows={3} className="rounded-lg" placeholder="Department functions and duties..." />
           </Form.Item>
 
-          {/* Ngày tạo (Chỉ hiển thị, không cho sửa) */}
           {editingDept && (
-            <Form.Item label={<span className="font-bold text-gray-400">Ngày tạo (Không thể sửa)</span>}>
+            <Form.Item label={<span className="font-bold text-gray-400">Created At (Readonly)</span>}>
               <Input 
                 disabled 
                 className="bg-gray-100 text-gray-500 rounded-lg h-10" 

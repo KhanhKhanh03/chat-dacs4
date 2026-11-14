@@ -4,14 +4,14 @@ const conversationSchema = new mongoose.Schema(
   {
     type: {
       type: String,
-      enum: ['private', 'group'], // Phân biệt chat 1-1 và chat nhóm
+      enum: ['private', 'group', 'company'], // Thêm 'company' cho nhóm phòng ban
       required: true,
     },
     name: {
       type: String,
       required: function () {
-        // Bắt buộc phải có tên nếu là nhóm (group)
-        return this.type === 'group';
+        // Bắt buộc phải có tên nếu là nhóm (group) hoặc nhóm công ty (company)
+        return this.type === 'group' || this.type === 'company';
       },
       trim: true,
     },
@@ -30,6 +30,12 @@ const conversationSchema = new mongoose.Schema(
       type: mongoose.Schema.Types.ObjectId,
       ref: 'User', // Người tạo nhóm (Trưởng nhóm)
       required: true,
+    },
+    // THÊM TRƯỜNG NÀY: Liên kết đến phòng ban (chỉ có giá trị khi type là 'company')
+    department: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'Department',
+      default: null, 
     },
     lastMessage: {
       type: mongoose.Schema.Types.ObjectId,

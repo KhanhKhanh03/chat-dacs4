@@ -1,8 +1,52 @@
 const express = require('express');
 const router = express.Router();
 const bcrypt = require('bcryptjs');
+const multer = require('multer');
+const mongoose = require('mongoose');
 
-// Import Models
+// ==========================================
+// CẤU HÌNH UPLOAD FILE (LƯU VÀO RAM -> BASE64)
+// ==========================================
+const storage = multer.memoryStorage();
+const upload = multer({ storage });
+
+// Hàm chuyển file sang chuỗi Base64
+const convertToBase64 = (file) => {
+  return `data:${file.mimetype};base64,${file.buffer.toString('base64')}`;
+};
+
+// ==========================================
+// HÀM PHỤ TRỢ: ĐỒNG BỘ THÀNH VIÊN CHO NHÓM COMPANY
+// ==========================================
+const syncCompanyGroupMembers = async (departmentId) => {
+  try {
+    if (!departmentId) return;
+
+    // 1. Tìm nhóm chat company của phòng ban
+    const companyGroup = await Conversation.findOne({ 
+      department: new mongoose.Types.ObjectId(departmentId), 
+      type: 'company' 
+    });
+
+    if (companyGroup) {
+      // 2. Lấy danh sách tất cả user hiện tại thuộc phòng ban này
+      const deptUsers = await User.find({ department: departmentId }).select('_id');
+      const userIds = deptUsers.map(u => u._id);
+
+      // 3. Cập nhật lại mảng members (đảm bảo không trùng lặp)
+      companyGroup.members = userIds;
+      await companyGroup.save();
+      
+      console.log(`✅ Đã đồng bộ thành viên cho nhóm chat Company của phòng ban ${departmentId}. Tổng số: ${userIds.length}`);
+    }
+  } catch (error) {
+    console.error('Lỗi đồng bộ thành viên nhóm company:', error);
+  }
+};
+
+// ==========================================
+// IMPORT MODELS
+// ==========================================
 const User = require('../models/User');
 const Department = require('../models/Department');
 const Conversation = require('../models/Conversation');
@@ -13,8 +57,6 @@ const ActivityLog = require('../models/ActivityLog');
 // TAB 1: QUẢN LÝ USER
 // ==========================================
 
-// @route   GET /api/admin/users
-// @desc    Lấy danh sách toàn bộ User (kèm thông tin phòng ban)
 router.get('/users', async (req, res) => {
   try {
     const users = await User.find()
@@ -22,393 +64,411 @@ router.get('/users', async (req, res) => {
       .populate('department', 'name code')
       .sort({ createdAt: -1 });
     res.json(users);
-  } catch (error) {
-    res.status(500).json({ message: error.message });
-  }
+  } catch (error) { res.status(500).json({ message: error.message }); }
 });
 
-// @route   POST /api/admin/users
-// @desc    Tạo user mới
-router.post('/users', async (req, res) => {
+router.post('/users', upload.fields([{ name: 'avatar', maxCount: 1 }, { name: 'coverImage', maxCount: 1 }]), async (req, res) => {
   try {
     const { employeeId, email, fullName, password, departmentId, role, ...rest } = req.body;
-    const adminId = req.headers['x-user-id']; // Lấy ID người thực hiện từ Header
+    const adminId = req.headers['x-user-id'];
+    
+    const avatarFile = req.files && req.files['avatar'] ? req.files['avatar'][0] : null;
+    const coverFile = req.files && req.files['coverImage'] ? req.files['coverImage'][0] : null;
+    
+    const avatarUrl = avatarFile ? convertToBase64(avatarFile) : 'none';
+    const coverUrl = coverFile ? convertToBase64(coverFile) : 'none';
 
-    // 1. Kiểm tra trùng lặp
     const existingUser = await User.findOne({ $or: [{ employeeId }, { email }] });
-    if (existingUser) {
-      return res.status(400).json({ message: 'Mã nhân viên hoặc Email đã tồn tại!' });
-    }
+    if (existingUser) return res.status(400).json({ message: 'Employee ID or Email already exists!' });
 
-    // 2. Logic Manager
     if (role === 'manager') {
       const existingManager = await User.findOne({ department: departmentId, role: 'manager' });
-      if (existingManager) {
-        return res.status(400).json({ message: 'Phòng ban này đã có Manager. Vui lòng chọn role khác.' });
-      }
+      if (existingManager) return res.status(400).json({ message: 'This department already has a Manager.' });
     }
 
-    // 3. Mã hóa mật khẩu
     const salt = await bcrypt.genSalt(10);
     const hashedPassword = await bcrypt.hash(password, salt);
 
-    // 4. Tạo User mới
     const newUser = new User({
-      ...rest,
-      employeeId,
-      email,
-      fullName,
-      password: hashedPassword,
-      department: departmentId,
-      role,
-      avatar: rest.avatar || 'none',
-      coverImage: rest.coverImage || 'none',
+      ...rest, employeeId, email, fullName, password: hashedPassword,
+      department: departmentId, role, avatar: avatarUrl, coverImage: coverUrl,
     });
-
     const savedUser = await newUser.save();
 
-    // 5. Cập nhật trưởng phòng nếu role là manager
+    // ĐỒNG BỘ: Nếu tạo user mới thuộc phòng ban, thêm vào nhóm company
+    if (departmentId) {
+      await syncCompanyGroupMembers(departmentId);
+    }
+
     if (role === 'manager') {
       await Department.findByIdAndUpdate(departmentId, { manager: savedUser._id });
+      await Conversation.updateMany(
+        { department: new mongoose.Types.ObjectId(departmentId), type: 'company' },
+        { createdBy: savedUser._id }
+      );
     }
-
-    // 6. Ghi log
+    
     if (adminId) {
-      await ActivityLog.create({
-        userId: adminId,
-        action: 'CREATE_USER',
-        target: savedUser._id.toString(),
-        details: { fullName, employeeId, role },
-      });
+      await ActivityLog.create({ userId: adminId, action: 'CREATE_USER', target: savedUser._id.toString(), details: { fullName, employeeId, role } });
     }
-
     res.status(201).json(savedUser);
-  } catch (error) {
-    res.status(500).json({ message: error.message });
-  }
+  } catch (error) { res.status(500).json({ message: error.message }); }
 });
 
-// @route   PUT /api/admin/users/:id
-// @desc    Cập nhật thông tin user
-router.put('/users/:id', async (req, res) => {
+router.put('/users/:id', upload.fields([{ name: 'avatar', maxCount: 1 }, { name: 'coverImage', maxCount: 1 }]), async (req, res) => {
   try {
     const user = await User.findById(req.params.id);
-    if (!user) return res.status(404).json({ message: 'Không tìm thấy user' });
+    if (!user) return res.status(404).json({ message: 'User not found' });
 
     const adminId = req.headers['x-user-id'];
+    const oldRole = user.role;
+    const oldDeptId = user.department;
+    
     const newRole = req.body.role;
     const newDeptId = req.body.departmentId || user.department;
 
-    // 1. Logic Manager
     if (newRole === 'manager') {
-      const existingManager = await User.findOne({
-        department: newDeptId,
-        role: 'manager',
-        _id: { $ne: user._id }
-      });
-      if (existingManager) {
-        return res.status(400).json({ message: 'Phòng ban này đã có Manager.' });
-      }
+      const existingManager = await User.findOne({ department: newDeptId, role: 'manager', _id: { $ne: user._id } });
+      if (existingManager) return res.status(400).json({ message: 'This department already has a Manager.' });
     }
 
-    // 2. Tách password ra để tránh ghi đè rỗng
-    const { password, departmentId, ...updateData } = req.body;
+    if (req.body.employeeId && req.body.employeeId !== user.employeeId) {
+      const checkId = await User.findOne({ employeeId: req.body.employeeId });
+      if (checkId) return res.status(400).json({ message: 'Employee ID already exists!' });
+    }
+    if (req.body.email && req.body.email !== user.email) {
+      const checkEmail = await User.findOne({ email: req.body.email });
+      if (checkEmail) return res.status(400).json({ message: 'Email already exists!' });
+    }
 
-    // Cập nhật thông tin
+    const avatarFile = req.files && req.files['avatar'] ? req.files['avatar'][0] : null;
+    const coverFile = req.files && req.files['coverImage'] ? req.files['coverImage'][0] : null;
+    
+    const { password, departmentId, avatar, coverImage, ...updateData } = req.body;
     Object.assign(user, updateData);
     if (departmentId) user.department = departmentId;
 
-    // 3. Chỉ cập nhật mật khẩu nếu có nhập mới
+    if (avatarFile) user.avatar = convertToBase64(avatarFile);
+    else if (avatar === 'none') user.avatar = 'none';
+
+    if (coverFile) user.coverImage = convertToBase64(coverFile);
+    else if (coverImage === 'none') user.coverImage = 'none';
+
     if (password && password.trim() !== '') {
       const salt = await bcrypt.genSalt(10);
       user.password = await bcrypt.hash(password, salt);
     }
-
     await user.save();
 
-    // 4. Cập nhật trưởng phòng cho Department
+    // ĐỒNG BỘ: Xử lý khi thay đổi phòng ban
+    if (oldDeptId && oldDeptId.toString() !== newDeptId.toString()) {
+      await syncCompanyGroupMembers(oldDeptId);
+      await syncCompanyGroupMembers(newDeptId);
+    } else {
+      await syncCompanyGroupMembers(newDeptId);
+    }
+
     if (newRole === 'manager') {
       await Department.findByIdAndUpdate(newDeptId, { manager: user._id });
+      await Conversation.updateMany(
+        { department: new mongoose.Types.ObjectId(newDeptId), type: 'company' },
+        { createdBy: user._id }
+      );
+    } else if (oldRole === 'manager' && newRole !== 'manager') {
+      await Department.updateMany({ manager: user._id }, { manager: null });
+      await Conversation.updateMany(
+        { department: new mongoose.Types.ObjectId(oldDeptId), type: 'company', createdBy: user._id },
+        { createdBy: 'none' }
+      );
     }
 
-    // 5. Ghi log
     if (adminId) {
-      await ActivityLog.create({
-        userId: adminId,
-        action: 'UPDATE_USER',
-        target: user._id.toString(),
-        details: { updatedFields: Object.keys(req.body) },
-      });
+      await ActivityLog.create({ userId: adminId, action: 'UPDATE_USER', target: user._id.toString(), details: { updatedFields: Object.keys(req.body) } });
     }
-
     res.json(user);
-  } catch (error) {
-    res.status(500).json({ message: error.message });
-  }
+  } catch (error) { res.status(500).json({ message: error.message }); }
 });
 
-// @route   PATCH /api/admin/users/:id/lock
-// @desc    Khóa / Mở khóa tài khoản
 router.patch('/users/:id/lock', async (req, res) => {
   try {
     const user = await User.findById(req.params.id);
-    if (!user) return res.status(404).json({ message: 'Không tìm thấy user' });
+    if (!user) return res.status(404).json({ message: 'User not found' });
 
     const adminId = req.headers['x-user-id'];
-
     user.status = user.status === 'active' ? 'locked' : 'active';
     await user.save();
 
     if (adminId) {
-      await ActivityLog.create({
-        userId: adminId,
-        action: user.status === 'active' ? 'UNLOCK_USER' : 'LOCK_USER',
-        target: user._id.toString(),
-      });
+      await ActivityLog.create({ userId: adminId, action: user.status === 'active' ? 'UNLOCK_USER' : 'LOCK_USER', target: user._id.toString() });
     }
-
-    res.json({ message: `Đã ${user.status === 'active' ? 'mở khóa' : 'khóa'} tài khoản`, status: user.status });
-  } catch (error) {
-    res.status(500).json({ message: error.message });
-  }
+    res.json({ message: `Account has been ${user.status === 'active' ? 'unlocked' : 'locked'}`, status: user.status });
+  } catch (error) { res.status(500).json({ message: error.message }); }
 });
 
-// @route   DELETE /api/admin/users/:id
-// @desc    Xóa user khỏi hệ thống
 router.delete('/users/:id', async (req, res) => {
   try {
     const user = await User.findById(req.params.id);
-    if (!user) return res.status(404).json({ message: 'Không tìm thấy user' });
+    if (!user) return res.status(404).json({ message: 'User not found' });
 
     const adminId = req.headers['x-user-id'];
+    const oldDeptId = user.department;
 
-    // Nếu user là manager, gỡ chức vụ trưởng phòng ở Department
     if (user.role === 'manager') {
       await Department.updateMany({ manager: user._id }, { manager: null });
+      await Conversation.updateMany(
+        { department: user.department, type: 'company', createdBy: user._id },
+        { createdBy: 'none' }
+      );
     }
 
     await user.deleteOne();
 
-    if (adminId) {
-      await ActivityLog.create({
-        userId: adminId,
-        action: 'DELETE_USER',
-        target: user._id.toString(),
-        details: { fullName: user.fullName, employeeId: user.employeeId },
-      });
+    // ĐỒNG BỘ: Xóa user khỏi nhóm company
+    if (oldDeptId) {
+      await syncCompanyGroupMembers(oldDeptId);
     }
 
-    res.json({ message: 'Đã xóa người dùng thành công!' });
-  } catch (error) {
-    res.status(500).json({ message: error.message });
-  }
+    if (adminId) {
+      await ActivityLog.create({ userId: adminId, action: 'DELETE_USER', target: user._id.toString(), details: { fullName: user.fullName, employeeId: user.employeeId } });
+    }
+    res.json({ message: 'User deleted successfully!' });
+  } catch (error) { res.status(500).json({ message: error.message }); }
 });
 
 // ==========================================
 // TAB 2: QUẢN LÝ DEPARTMENT
 // ==========================================
 
-// @route   GET /api/admin/departments
 router.get('/departments', async (req, res) => {
   try {
-    const depts = await Department.find()
-      .populate('manager', 'fullName employeeId')
-      .sort({ name: 1 });
+    const depts = await Department.find().populate('manager', 'fullName employeeId').sort({ name: 1 });
     res.json(depts);
-  } catch (error) {
-    res.status(500).json({ message: error.message });
-  }
+  } catch (error) { res.status(500).json({ message: error.message }); }
 });
 
-// @route   POST /api/admin/departments
 router.post('/departments', async (req, res) => {
   try {
     const { name, code, description, managerId } = req.body;
     const adminId = req.headers['x-user-id'];
 
-    const newDept = new Department({ name, code, description, manager: managerId || null });
+    if (!managerId) {
+      return res.status(400).json({ message: 'Please select a manager for this department!' });
+    }
+
+    const newDept = new Department({ name, code, description, manager: managerId });
     await newDept.save();
 
-    if (managerId) {
-      await User.findByIdAndUpdate(managerId, { role: 'manager', department: newDept._id });
-    }
+    await User.findByIdAndUpdate(managerId, { role: 'manager', department: newDept._id });
 
     if (adminId) {
-      await ActivityLog.create({ 
-        userId: adminId, 
-        action: 'CREATE_DEPARTMENT', 
-        target: newDept._id.toString() 
-      });
+      await ActivityLog.create({ userId: adminId, action: 'CREATE_DEPARTMENT', target: newDept._id.toString() });
     }
-    
     res.status(201).json(newDept);
   } catch (error) {
-    if (error.code === 11000) return res.status(400).json({ message: 'Tên hoặc mã phòng ban đã tồn tại!' });
+    if (error.code === 11000) return res.status(400).json({ message: 'Department name or code already exists!' });
     res.status(500).json({ message: error.message });
   }
 });
 
-// @route   PUT /api/admin/departments/:id
 router.put('/departments/:id', async (req, res) => {
   try {
     const { managerId, ...rest } = req.body;
     const adminId = req.headers['x-user-id'];
     
+    if (!managerId) {
+      return res.status(400).json({ message: 'Please select a manager for this department!' });
+    }
+
+    const deptId = req.params.id;
+    const oldDept = await Department.findById(deptId);
+    if (!oldDept) return res.status(404).json({ message: 'Department not found' });
+    
+    const oldManagerId = oldDept.manager;
+
     const updatedDept = await Department.findByIdAndUpdate(
-      req.params.id,
-      { ...rest, manager: managerId || null },
+      deptId, 
+      { ...rest, manager: managerId }, 
       { new: true }
     );
 
-    if (managerId) {
-      if (updatedDept.manager && updatedDept.manager.toString() !== managerId) {
-        await User.findByIdAndUpdate(updatedDept.manager, { role: 'employee' });
-      }
-      await User.findByIdAndUpdate(managerId, { role: 'manager', department: req.params.id });
+    if (oldManagerId && oldManagerId.toString() !== managerId) {
+      await User.findByIdAndUpdate(oldManagerId, { role: 'employee' });
     }
+
+    await User.findByIdAndUpdate(managerId, { role: 'manager', department: deptId });
+    
+    await Conversation.updateMany(
+      { department: new mongoose.Types.ObjectId(deptId), type: 'company' },
+      { createdBy: managerId }
+    );
+
+    // ĐỒNG BỘ: Cập nhật lại members cho nhóm company (vì manager thay đổi)
+    await syncCompanyGroupMembers(deptId);
 
     if (adminId) {
-      await ActivityLog.create({ 
-        userId: adminId, 
-        action: 'UPDATE_DEPARTMENT', 
-        target: req.params.id 
-      });
+      await ActivityLog.create({ userId: adminId, action: 'UPDATE_DEPARTMENT', target: deptId });
     }
-    
     res.json(updatedDept);
-  } catch (error) {
-    res.status(500).json({ message: error.message });
-  }
+  } catch (error) { res.status(500).json({ message: error.message }); }
 });
 
-// @route   DELETE /api/admin/departments/:id
-// @desc    Xóa phòng ban
 router.delete('/departments/:id', async (req, res) => {
   try {
     const dept = await Department.findById(req.params.id);
-    if (!dept) return res.status(404).json({ message: 'Không tìm thấy phòng ban' });
+    if (!dept) return res.status(404).json({ message: 'Department not found' });
 
     const adminId = req.headers['x-user-id'];
 
-    // Gỡ chức vụ manager của user thuộc phòng ban này (nếu có) và đưa department về null
     await User.updateMany({ department: dept._id }, { department: null, role: 'employee' });
-
     await dept.deleteOne();
     
     if (adminId) {
-      await ActivityLog.create({ 
-        userId: adminId, 
-        action: 'DELETE_DEPARTMENT', 
-        target: dept._id.toString() 
-      });
+      await ActivityLog.create({ userId: adminId, action: 'DELETE_DEPARTMENT', target: dept._id.toString() });
     }
-    
-    res.json({ message: 'Đã xóa phòng ban thành công!' });
-  } catch (error) {
-    res.status(500).json({ message: error.message });
-  }
+    res.json({ message: 'Department deleted successfully!' });
+  } catch (error) { res.status(500).json({ message: error.message }); }
 });
 
 // ==========================================
 // TAB 3: QUẢN LÝ NHÓM CHAT (CONVERSATIONS)
 // ==========================================
 
-// @route   GET /api/admin/conversations
 router.get('/conversations', async (req, res) => {
   try {
-    const convs = await Conversation.find({ type: 'group' })
+    const convs = await Conversation.find({ type: { $in: ['group', 'company'] } })
       .populate('members', 'fullName employeeId avatar')
       .populate('createdBy', 'fullName')
+      .populate({
+        path: 'department',
+        select: 'name manager',
+        populate: { path: 'manager', select: 'fullName' }
+      })
       .sort({ updatedAt: -1 });
     res.json(convs);
-  } catch (error) {
-    res.status(500).json({ message: error.message });
-  }
+  } catch (error) { res.status(500).json({ message: error.message }); }
 });
 
-// @route   PUT /api/admin/conversations/:id
-router.put('/conversations/:id', async (req, res) => {
+router.post('/conversations', upload.single('avatar'), async (req, res) => {
   try {
-    const { name, members, createdBy } = req.body;
+    const { name, members, createdBy, type, departmentId } = req.body;
     const adminId = req.headers['x-user-id'];
+    const avatarFile = req.file;
+    const avatarUrl = avatarFile ? convertToBase64(avatarFile) : 'none';
     
-    const conv = await Conversation.findByIdAndUpdate(
-      req.params.id,
-      { name, members, createdBy },
-      { new: true }
-    )
-      .populate('members', 'fullName employeeId avatar')
-      .populate('createdBy', 'fullName');
+    let finalMembers = [];
+    let finalOwner = createdBy;
+    let finalName = name;
+
+    if (type === 'company') {
+      if (!departmentId) return res.status(400).json({ message: 'Please select a department!' });
+      
+      const dept = await Department.findById(departmentId);
+      if (!dept) return res.status(404).json({ message: 'Department not found!' });
+      
+      const existingCompany = await Conversation.findOne({ type: 'company', name: dept.name });
+      if (existingCompany) {
+        return res.status(400).json({ message: 'A company group for this department already exists!' });
+      }
+
+      const deptUsers = await User.find({ department: departmentId });
+      if (deptUsers.length === 0) return res.status(400).json({ message: 'This department has no employees!' });
+      if (!dept.manager) return res.status(400).json({ message: 'This department has no manager!' });
+
+      finalOwner = dept.manager;
+      finalMembers = deptUsers.map(u => u._id);
+      finalName = dept.name;
+      if (!finalMembers.includes(finalOwner.toString())) finalMembers.push(finalOwner);
+    } else {
+      const existingCompany = await Conversation.findOne({ type: 'company', name: name });
+      if (existingCompany) {
+        return res.status(400).json({ message: 'This name is already used by a Company group. Please choose another name!' });
+      }
+
+      finalMembers = typeof members === 'string' ? JSON.parse(members) : members;
+    }
+
+    const newConv = new Conversation({
+      name: finalName, type: type || 'company', members: finalMembers, createdBy: finalOwner, avatar: avatarUrl,
+      department: type === 'company' ? departmentId : null,
+    });
+    await newConv.save();
 
     if (adminId) {
-      await ActivityLog.create({ 
-        userId: adminId, 
-        action: 'UPDATE_GROUP', 
-        target: req.params.id 
-      });
+      await ActivityLog.create({ userId: adminId, action: 'CREATE_GROUP', target: newConv._id.toString(), details: { name: finalName, type } });
     }
-    
-    res.json(conv);
-  } catch (error) {
-    res.status(500).json({ message: error.message });
-  }
+    res.status(201).json(newConv);
+  } catch (error) { res.status(500).json({ message: error.message }); }
 });
 
-// @route   DELETE /api/admin/conversations/:id
-// @desc    Xóa nhóm chat
+router.put('/conversations/:id', upload.single('avatar'), async (req, res) => {
+  try {
+    const { name, members, createdBy, avatar } = req.body;
+    const adminId = req.headers['x-user-id'];
+
+    const conv = await Conversation.findById(req.params.id);
+    if (!conv) return res.status(404).json({ message: 'Group not found' });
+
+    if (name) conv.name = name;
+    if (members && members !== 'undefined') {
+      conv.members = typeof members === 'string' ? JSON.parse(members) : members;
+    }
+    if (createdBy) conv.createdBy = createdBy;
+
+    if (req.file) conv.avatar = convertToBase64(req.file);
+    else if (avatar === 'none') conv.avatar = 'none';
+
+    await conv.save();
+    const populatedConv = await Conversation.findById(conv._id)
+      .populate('members', 'fullName employeeId avatar')
+      .populate('createdBy', 'fullName')
+      .populate({
+        path: 'department',
+        select: 'name manager',
+        populate: { path: 'manager', select: 'fullName' }
+      });
+
+    if (adminId) {
+      await ActivityLog.create({ userId: adminId, action: 'UPDATE_GROUP', target: req.params.id });
+    }
+    res.json(populatedConv);
+  } catch (error) { res.status(500).json({ message: error.message }); }
+});
+
 router.delete('/conversations/:id', async (req, res) => {
   try {
     const conv = await Conversation.findById(req.params.id);
-    if (!conv) return res.status(404).json({ message: 'Không tìm thấy nhóm chat' });
+    if (!conv) return res.status(404).json({ message: 'Group not found' });
 
     const adminId = req.headers['x-user-id'];
-
-    // Xóa toàn bộ tin nhắn thuộc nhóm này trước khi xóa nhóm
     await Message.deleteMany({ conversationId: conv._id });
-    
     await conv.deleteOne();
     
     if (adminId) {
-      await ActivityLog.create({ 
-        userId: adminId, 
-        action: 'DELETE_GROUP', 
-        target: conv._id.toString() 
-      });
+      await ActivityLog.create({ userId: adminId, action: 'DELETE_GROUP', target: conv._id.toString() });
     }
-    
-    res.json({ message: 'Đã xóa nhóm chat thành công!' });
-  } catch (error) {
-    res.status(500).json({ message: error.message });
-  }
+    res.json({ message: 'Group chat deleted successfully!' });
+  } catch (error) { res.status(500).json({ message: error.message }); }
 });
 
 // ==========================================
 // TAB 4 & 5: GIÁM SÁT TIN NHẮN & LỊCH SỬ
 // ==========================================
 
-// @route   GET /api/admin/messages
 router.get('/messages', async (req, res) => {
   try {
     const messages = await Message.find()
-      .populate('senderId', 'fullName employeeId')
-      .populate('conversationId', 'name type')
+      .populate('senderId', 'fullName employeeId department')
+      .populate({ path: 'conversationId', select: 'name type members', populate: { path: 'members', select: 'fullName department' } })
       .sort({ createdAt: -1 });
     res.json(messages);
-  } catch (error) {
-    res.status(500).json({ message: error.message });
-  }
+  } catch (error) { res.status(500).json({ message: error.message }); }
 });
 
-// @route   GET /api/admin/logs
 router.get('/logs', async (req, res) => {
   try {
-    const logs = await ActivityLog.find()
-      .populate('userId', 'fullName employeeId role avatar')
-      .sort({ createdAt: -1 });
+    const logs = await ActivityLog.find().populate('userId', 'fullName employeeId role avatar department').sort({ createdAt: -1 });
     res.json(logs);
-  } catch (error) {
-    res.status(500).json({ message: error.message });
-  }
+  } catch (error) { res.status(500).json({ message: error.message }); }
 });
 
 module.exports = router;

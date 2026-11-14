@@ -2,10 +2,12 @@ require('dotenv').config();
 const express = require('express');
 const mongoose = require('mongoose');
 const cors = require('cors');
+const path = require('path'); // Thêm thư viện path để xử lý đường dẫn
 
 // Import các Routes
 const adminRoutes = require('./routes/adminRoutes');
 const authRoutes = require('./routes/authRoutes');
+
 const app = express();
 
 // ================= MIDDLEWARE =================
@@ -18,6 +20,9 @@ app.use(cors({
 // Parse dữ liệu JSON từ body request
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
+
+// CẤU HÌNH PHỤC VỤ FILE TĨNH (Để xem ảnh upload)
+app.use('/uploads', express.static(path.join(__dirname, 'uploads')));
 
 // ================= KẾT NỐI MONGODB ATLAS =================
 mongoose.connect(process.env.MONGODB_URI)
@@ -36,7 +41,9 @@ app.get('/api/health', (req, res) => {
 // Sử dụng Routes Quản trị (Admin)
 app.use('/api/admin', adminRoutes);
 
+// Sử dụng Routes Xác thực (Auth)
 app.use('/api/auth', authRoutes);
+
 // ================= XỬ LÝ LỖI TOÀN CỤC =================
 // Nếu gọi sai đường dẫn API
 app.use((req, res, next) => {

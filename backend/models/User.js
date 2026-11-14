@@ -81,8 +81,15 @@ const userSchema = new mongoose.Schema(
       type: Date,
       default: null,
     },
-    loginAttempts: { type: Number, default: 0 },
-    lockUntil: { type: Date, default: null },
+    // Các trường bổ sung cho chức năng Login của Quỳnh
+    loginAttempts: { 
+      type: Number, 
+      default: 0 
+    },
+    lockUntil: { 
+      type: Date, 
+      default: null 
+    },
   },
   {
     timestamps: true, // Tự động tạo createdAt và updatedAt

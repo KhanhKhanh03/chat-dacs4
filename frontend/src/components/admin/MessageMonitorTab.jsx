@@ -1,33 +1,40 @@
 import { useState, useEffect, useMemo } from 'react';
 import { 
-  Card, Select, List, Avatar, message, Tag, Empty, Spin 
+  Card, Select, List, Avatar, message, Tag, Empty, Spin, 
+  DatePicker, Button, Space 
 } from 'antd';
 import { 
-  UserOutlined, TeamOutlined, FileTextOutlined, MessageOutlined 
+  UserOutlined, TeamOutlined, FileTextOutlined, MessageOutlined, SearchOutlined 
 } from '@ant-design/icons';
 import axios from 'axios';
 import dayjs from 'dayjs';
 
+const { RangePicker } = DatePicker;
+const { Option } = Select;
 const API_URL = 'http://localhost:5000/api/admin';
 
 export default function MessageMonitorTab() {
   const [users, setUsers] = useState([]);
-  const [groups, setGroups] = useState([]);
+  const [departments, setDepartments] = useState([]);
   const [messages, setMessages] = useState([]);
-  const [selectedTarget, setSelectedTarget] = useState(null);
-  const [loading, setLoading] = useState(false);
+  
+  // Filters state
+  const [selectedDept, setSelectedDept] = useState(null);
+  const [selectedUser, setSelectedUser] = useState(null);
+  const [dateRange, setDateRange] = useState(null);
+  const [searchTriggered, setSearchTriggered] = useState(false);
 
-  // Load danh sách Users và Groups để làm bộ lọc
+  // Load data
   useEffect(() => {
     const fetchData = async () => {
       try {
-        const [uRes, gRes, mRes] = await Promise.all([
+        const [uRes, dRes, mRes] = await Promise.all([
           axios.get(`${API_URL}/users`),
-          axios.get(`${API_URL}/conversations`),
+          axios.get(`${API_URL}/departments`),
           axios.get(`${API_URL}/messages`)
         ]);
         setUsers(uRes.data);
-        setGroups(gRes.data);
+        setDepartments(dRes.data);
         setMessages(mRes.data);
       } catch (err) {
         message.error('Error loading monitoring data');
@@ -36,51 +43,50 @@ export default function MessageMonitorTab() {
     fetchData();
   }, []);
 
-  // Lọc tin nhắn dựa trên đối tượng được chọn (User hoặc Group)
+  // Filter Users based on selected Department
+  const filteredUsers = users.filter(u => !selectedDept || u.department?._id === selectedDept);
+
+  // Handle Search Button click
+  const handleSearch = () => {
+    if (!selectedUser) {
+      message.warning('Please select an employee to view messages!');
+      return;
+    }
+    setSearchTriggered(true);
+  };
+
+  // Logic Filter Messages
   const filteredMessages = useMemo(() => {
-    if (!selectedTarget) return [];
-    setLoading(true);
+    if (!searchTriggered || !selectedUser) return [];
 
-    // selectedTarget có dạng: "user_id" hoặc "group_id"
-    const [type, id] = selectedTarget.split('_');
+    // 1. Lấy tất cả tin nhắn của User này (cả gửi và nhận)
+    let result = messages.filter(msg => 
+      msg.senderId?._id === selectedUser || 
+      (msg.conversationId?.type === 'private' && msg.conversationId?.members?.includes(selectedUser))
+    );
 
-    const result = messages.filter(msg => {
-      if (type === 'user') {
-        // Nếu chọn User: Tìm tin nhắn mà người đó gửi, HOẶC tin nhắn 1-1 mà người khác gửi cho họ
-        return (
-          msg.senderId?._id === id || 
-          (msg.conversationId?.type === 'private' && msg.conversationId?.members?.includes(id))
-        );
-      } else {
-        // Nếu chọn Group: Tìm tin nhắn thuộc conversation đó
-        return msg.conversationId?._id === id;
-      }
-    });
+    // 2. Lọc theo thời gian (nếu có)
+    if (dateRange && dateRange[0] && dateRange[1]) {
+      result = result.filter(msg => {
+        const msgDate = dayjs(msg.createdAt);
+        return msgDate.isAfter(dateRange[0].startOf('day')) && msgDate.isBefore(dateRange[1].endOf('day'));
+      });
+    }
 
-    // Sắp xếp thời gian tăng dần (cũ đến mới)
-    const sorted = result.sort((a, b) => new Date(a.createdAt) - new Date(b.createdAt));
-    setLoading(false);
-    return sorted;
-  }, [selectedTarget, messages]);
+    // 3. Sắp xếp mới nhất lên đầu
+    return result.sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
+  }, [searchTriggered, selectedUser, dateRange, messages]);
 
-  // Render giao diện tin nhắn
+  // Render từng tin nhắn
   const renderMessageItem = (item) => {
     const isFile = item.type !== 'text';
     const senderName = item.senderId?.fullName || 'Unknown';
     const isGroup = item.conversationId?.type === 'group';
-    
-    // Xác định người nhận / nhóm nhận
-    let targetName = '';
-    if (isGroup) {
-      targetName = item.conversationId?.name;
-    } else {
-      targetName = 'Chat 1-1';
-    }
+    let targetName = isGroup ? item.conversationId?.name : 'Direct Message';
 
     return (
       <List.Item className="hover:bg-gray-50 transition px-4 py-3 border-b border-gray-100">
         <div className="flex w-full gap-4">
-          {/* Avatar người gửi */}
           <Avatar 
             size="large" 
             src={item.senderId?.avatar !== 'none' ? item.senderId?.avatar : null} 
@@ -89,7 +95,6 @@ export default function MessageMonitorTab() {
             {senderName.charAt(0)}
           </Avatar>
 
-          {/* Nội dung tin nhắn */}
           <div className="flex-1 min-w-0">
             <div className="flex justify-between items-start mb-1">
               <div>
@@ -103,10 +108,9 @@ export default function MessageMonitorTab() {
 
             <div className="text-[11px] text-gray-500 mb-2 flex items-center gap-1">
               {isGroup ? <TeamOutlined /> : <UserOutlined />}
-              Gửi đến: <span className="font-semibold text-black">{targetName}</span>
+              Sent to: <span className="font-semibold text-black">{targetName}</span>
             </div>
 
-            {/* Nội dung Text hoặc File */}
             <div className={`p-3 rounded-xl border text-sm w-fit max-w-full ${
               isFile ? 'bg-blue-50 border-blue-200' : 'bg-gray-100 border-gray-200'
             }`}>
@@ -131,52 +135,77 @@ export default function MessageMonitorTab() {
   return (
     <Card bordered={false} className="shadow-sm rounded-2xl border-2 border-gray-200 flex flex-col h-[80vh]">
       
-      {/* Header & Bộ Lọc */}
-      <div className="mb-6 bg-white p-2 rounded-xl border-b border-gray-100 flex-shrink-0">
-        <h2 className="text-xl font-black text-black mb-3 flex items-center gap-2">
-          <MessageOutlined className="text-brand-mint" /> Giám Sát Tin Nhắn
+      {/* HEADER & FILTERS */}
+      <div className="mb-6 bg-white p-4 rounded-xl border-b border-gray-100 flex-shrink-0">
+        <h2 className="text-xl font-black text-black mb-4 flex items-center gap-2">
+          <MessageOutlined className="text-brand-mint" /> Message Monitoring
         </h2>
-        <p className="text-gray-500 text-sm mb-4">
-          Select an employee or a chat group to view the complete conversation history (including both text and documents).
-        </p>
+        
+        <div className="flex flex-wrap items-end gap-4">
+          {/* 1. Select Department */}
+          <div>
+            <label className="block text-xs font-bold text-gray-500 mb-1">Department</label>
+            <Select 
+              placeholder="Select Department" 
+              style={{ width: 200 }} 
+              onChange={(val) => { 
+                setSelectedDept(val); 
+                setSelectedUser(null); 
+                setSearchTriggered(false); 
+              }}
+              allowClear
+            >
+              {departments.map(d => <Option key={d._id} value={d._id}>{d.name}</Option>)}
+            </Select>
+          </div>
 
-        <Select 
-          showSearch 
-          placeholder="Type name or Employee ID to search..."
-          style={{ width: '100%', maxWidth: 500 }}
-          size="large"
-          onChange={(value) => setSelectedTarget(value)}
-          optionFilterProp="children"
-          allowClear
-        >
-          <Select.OptGroup label="Employee (View 1-on-1 messages)">
-            {users.map(u => (
-              <Select.Option key={u._id} value={`user_${u._id}`}>
-                {u.fullName} ({u.employeeId})
-              </Select.Option>
-            ))}
-          </Select.OptGroup>
-          
-          <Select.OptGroup label="Chat Groups (View Group History)">
-            {groups.map(g => (
-              <Select.Option key={g._id} value={`group_${g._id}`}>
-                {g.name}
-              </Select.Option>
-            ))}
-          </Select.OptGroup>
-        </Select>
+          {/* 2. Select User */}
+          <div>
+            <label className="block text-xs font-bold text-gray-500 mb-1">Employee</label>
+            <Select 
+              showSearch 
+              placeholder="Select Employee"
+              style={{ width: 250 }} 
+              onChange={(val) => { 
+                setSelectedUser(val); 
+                setSearchTriggered(false); 
+              }}
+              value={selectedUser}
+              optionFilterProp="children"
+            >
+              {filteredUsers.map(u => <Option key={u._id} value={u._id}>{u.fullName} ({u.employeeId})</Option>)}
+            </Select>
+          </div>
+
+          {/* 3. Date Range */}
+          <div>
+            <label className="block text-xs font-bold text-gray-500 mb-1">Time Range</label>
+            <RangePicker 
+              onChange={(val) => {
+                setDateRange(val);
+                setSearchTriggered(false);
+              }} 
+            />
+          </div>
+
+          {/* 4. Search Button */}
+          <Button 
+            type="primary" 
+            icon={<SearchOutlined />} 
+            onClick={handleSearch}
+            className="bg-black text-brand-mint h-8 font-bold border-none"
+          >
+            Enter Search
+          </Button>
+        </div>
       </div>
 
-      {/* Vùng Hiển Thị Tin Nhắn */}
+      {/* MESSAGES LIST */}
       <div className="flex-1 overflow-y-auto custom-scrollbar bg-gray-50 rounded-xl border border-gray-200 p-4">
-        {loading ? (
-          <div className="flex justify-center items-center h-full">
-            <Spin size="large" />
-          </div>
-        ) : !selectedTarget ? (
+        {!searchTriggered ? (
           <Empty 
             image={Empty.PRESENTED_IMAGE_SIMPLE} 
-            description={<span className="text-gray-400">Please select an object to view messages</span>} 
+            description={<span className="text-gray-400">Select filters and press "Enter Search"</span>} 
             className="mt-20"
           />
         ) : filteredMessages.length === 0 ? (
@@ -190,6 +219,12 @@ export default function MessageMonitorTab() {
             dataSource={filteredMessages}
             renderItem={renderMessageItem}
             split={false}
+            pagination={{ 
+              pageSize: 20, 
+              align: 'bottom', 
+              showSizeChanger: false,
+              size: 'small'
+            }}
           />
         )}
       </div>
