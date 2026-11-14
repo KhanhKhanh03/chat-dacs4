@@ -1,12 +1,16 @@
 import { useState, useEffect, useMemo } from 'react';
-import { Table, Card, Tag, message, Avatar, Space, Tooltip, Button, Select } from 'antd';
 import { 
-  HistoryOutlined, ReloadOutlined, InfoCircleOutlined, UserOutlined 
+  Table, Card, Tag, message, Avatar, Space, Tooltip, Button, 
+  Select, DatePicker, Empty 
+} from 'antd';
+import { 
+  HistoryOutlined, ReloadOutlined, InfoCircleOutlined, SearchOutlined 
 } from '@ant-design/icons';
 import axios from 'axios';
 import dayjs from 'dayjs';
 
 const { Option } = Select;
+const { RangePicker } = DatePicker;
 const API_URL = 'http://localhost:5000/api/admin';
 
 // Cấu hình màu sắc cho từng loại Hành Động
@@ -29,24 +33,32 @@ const ACTION_COLORS = {
 export default function ActivityLogTab() {
   const [logs, setLogs] = useState([]);
   const [users, setUsers] = useState([]);
+  const [departments, setDepartments] = useState([]);
   const [loading, setLoading] = useState(false);
-  
-  // State cho bộ lọc
+
+  // States cho bộ lọc
+  const [selectedDept, setSelectedDept] = useState(null);
   const [selectedUser, setSelectedUser] = useState(null);
   const [filterAction, setFilterAction] = useState('all');
+  const [dateRange, setDateRange] = useState(null);
+  
+  // State điều khiển việc hiển thị kết quả
+  const [searchTriggered, setSearchTriggered] = useState(false);
 
   // Lấy dữ liệu
   const fetchData = async () => {
     setLoading(true);
     try {
-      const [logRes, userRes] = await Promise.all([
+      const [logRes, userRes, deptRes] = await Promise.all([
         axios.get(`${API_URL}/logs`),
-        axios.get(`${API_URL}/users`)
+        axios.get(`${API_URL}/users`),
+        axios.get(`${API_URL}/departments`)
       ]);
       setLogs(logRes.data);
       setUsers(userRes.data);
+      setDepartments(deptRes.data);
     } catch (err) {
-      message.error('Lỗi tải dữ liệu');
+      message.error('Error loading data');
     }
     setLoading(false);
   };
@@ -60,26 +72,42 @@ export default function ActivityLogTab() {
     return [...new Set(logs.map(log => log.action))];
   }, [logs]);
 
-  // Lọc danh sách
+  // Lọc danh sách User theo Phòng ban
+  const filteredUsers = useMemo(() => {
+    return users.filter(u => !selectedDept || u.department?._id === selectedDept);
+  }, [users, selectedDept]);
+
+  // Hàm Xử lý Tìm kiếm
+  const handleSearch = () => {
+    if (!selectedUser) {
+      message.warning('Please select an employee to view logs!');
+      return;
+    }
+    setSearchTriggered(true);
+  };
+
+  // Lọc Logs
   const filteredLogs = useMemo(() => {
+    if (!searchTriggered || !selectedUser) return [];
+
     return logs.filter(log => {
-      // Nếu chưa chọn user, không hiển thị gì cả
-      if (!selectedUser) return false;
-
-      // Lọc theo User (Dựa vào ID)
       const matchUser = log.userId?._id === selectedUser;
-      
-      // Lọc theo Action
       const matchAction = filterAction === 'all' || log.action === filterAction;
-
-      return matchUser && matchAction;
+      
+      let matchDate = true;
+      if (dateRange && dateRange[0] && dateRange[1]) {
+        const logDate = dayjs(log.createdAt);
+        matchDate = logDate.isAfter(dateRange[0].startOf('day')) && logDate.isBefore(dateRange[1].endOf('day'));
+      }
+      
+      return matchUser && matchAction && matchDate;
     });
-  }, [logs, selectedUser, filterAction]);
+  }, [searchTriggered, selectedUser, filterAction, dateRange, logs]);
 
   // Cấu hình cột cho Bảng
   const columns = [
     {
-      title: <span className="font-black text-gray-500 uppercase text-xs">Người Thực Hiện</span>,
+      title: <span className="font-black text-gray-500 uppercase text-xs">User</span>,
       key: 'user',
       render: (_, r) => (
         <div className="flex items-center gap-3">
@@ -91,16 +119,16 @@ export default function ActivityLogTab() {
             </Avatar>
           )}
           <div>
-            <div className="font-bold text-black">{r.userId?.fullName || 'Hệ Thống'}</div>
+            <div className="font-bold text-black">{r.userId?.fullName || 'System'}</div>
             <div className="text-[11px] text-gray-500 font-semibold">
-              {r.userId?.role ? `Quyền: ${r.userId.role.toUpperCase()}` : 'Tự động'}
+              {r.userId?.role ? `Role: ${r.userId.role.toUpperCase()}` : 'Automatic'}
             </div>
           </div>
         </div>
       ),
     },
     {
-      title: <span className="font-black text-gray-500 uppercase text-xs">Hành Động</span>,
+      title: <span className="font-black text-gray-500 uppercase text-xs">Action</span>,
       dataIndex: 'action',
       key: 'action',
       render: (action) => {
@@ -113,7 +141,7 @@ export default function ActivityLogTab() {
       }
     },
     {
-      title: <span className="font-black text-gray-500 uppercase text-xs">Đối Tượng Tác Động</span>,
+      title: <span className="font-black text-gray-500 uppercase text-xs">Target ID</span>,
       dataIndex: 'target',
       key: 'target',
       render: (target) => (
@@ -123,23 +151,23 @@ export default function ActivityLogTab() {
       )
     },
     {
-      title: <span className="font-black text-gray-500 uppercase text-xs">Chi Tiết</span>,
+      title: <span className="font-black text-gray-500 uppercase text-xs">Details</span>,
       dataIndex: 'details',
       key: 'details',
       render: (details) => {
-        if (!details || Object.keys(details).length === 0) return <span className="text-gray-400 italic">Không có</span>;
+        if (!details || Object.keys(details).length === 0) return <span className="text-gray-400 italic">None</span>;
         const jsonString = JSON.stringify(details, null, 2);
         return (
           <Tooltip title={<pre className="text-xs m-0">{jsonString}</pre>} color="#000" placement="topLeft">
             <Tag color="default" className="cursor-pointer flex items-center gap-1 w-fit m-0">
-              <InfoCircleOutlined /> Xem chi tiết
+              <InfoCircleOutlined /> View Details
             </Tag>
           </Tooltip>
         );
       }
     },
     {
-      title: <span className="font-black text-gray-500 uppercase text-xs">Thời Gian</span>,
+      title: <span className="font-black text-gray-500 uppercase text-xs">Time</span>,
       dataIndex: 'createdAt',
       key: 'createdAt',
       render: (date) => (
@@ -154,71 +182,115 @@ export default function ActivityLogTab() {
   return (
     <Card bordered={false} className="shadow-sm rounded-2xl border-2 border-gray-200">
       
-      {/* Header */}
-      <div className="flex flex-col xl:flex-row justify-between items-start xl:items-center gap-4 mb-6">
-        <div>
-          <h2 className="text-xl font-black text-black flex items-center gap-2">
-            <HistoryOutlined className="text-brand-mint" /> Lịch Sử Hoạt Động
-          </h2>
-          <p className="text-gray-500 text-sm mt-1">Vui lòng chọn một nhân viên để xem lịch sử thao tác của họ.</p>
-        </div>
-
-        <div className="flex flex-wrap gap-3 w-full xl:w-auto">
-          {/* CHỌN USER */}
-          <Select 
-            showSearch
-            placeholder="Tìm tên hoặc Mã NV để chọn..."
-            value={selectedUser}
-            onChange={setSelectedUser}
-            optionFilterProp="children"
-            className="w-full md:w-64 h-10 font-bold"
-            allowClear
-          >
-            {users.map(u => (
-              <Option key={u._id} value={u._id}>
-                {u.fullName} ({u.employeeId})
-              </Option>
-            ))}
-          </Select>
-
-          {/* LỌC ACTION */}
-          <Select 
-            value={filterAction} 
-            onChange={setFilterAction} 
-            className="w-full md:w-48 h-10 font-bold"
-            disabled={!selectedUser} // Chỉ cho lọc action khi đã chọn user
-          >
-            <Option value="all">Tất cả hành động</Option>
-            {uniqueActions.map(action => (
-              <Option key={action} value={action}>{action.replace(/_/g, ' ')}</Option>
-            ))}
-          </Select>
-          
+      {/* Header & Bộ Lọc */}
+      <div className="mb-6 bg-white p-4 rounded-xl border-b border-gray-100">
+        <div className="flex justify-between items-start mb-4">
+          <div>
+            <h2 className="text-xl font-black text-black flex items-center gap-2">
+              <HistoryOutlined className="text-brand-mint" /> Activity Logs
+            </h2>
+            <p className="text-gray-500 text-sm mt-1">Select filters and press "Enter Search" to view history.</p>
+          </div>
           <Button 
             icon={<ReloadOutlined />} 
             onClick={fetchData} 
             loading={loading}
-            className="h-10 border-2 border-gray-300 font-bold rounded-xl"
+            className="border-2 border-gray-300 font-bold rounded-xl"
           >
-            Làm mới
+            Refresh
+          </Button>
+        </div>
+
+        <div className="flex flex-wrap items-end gap-4">
+          {/* 1. Select Department */}
+          <div>
+            <label className="block text-xs font-bold text-gray-500 mb-1">Department</label>
+            <Select 
+              placeholder="Select Dept" 
+              style={{ width: 180 }} 
+              onChange={(val) => { 
+                setSelectedDept(val); 
+                setSelectedUser(null); 
+                setSearchTriggered(false); 
+              }} 
+              allowClear
+            >
+              {departments.map(d => <Option key={d._id} value={d._id}>{d.name}</Option>)}
+            </Select>
+          </div>
+
+          {/* 2. Select User */}
+          <div>
+            <label className="block text-xs font-bold text-gray-500 mb-1">Employee</label>
+            <Select 
+              showSearch 
+              placeholder="Select User" 
+              style={{ width: 200 }} 
+              onChange={(val) => { 
+                setSelectedUser(val); 
+                setSearchTriggered(false); 
+              }} 
+              value={selectedUser} 
+              optionFilterProp="children"
+            >
+              {filteredUsers.map(u => <Option key={u._id} value={u._id}>{u.fullName}</Option>)}
+            </Select>
+          </div>
+
+          {/* 3. Select Action */}
+          <div>
+            <label className="block text-xs font-bold text-gray-500 mb-1">Action</label>
+            <Select 
+              value={filterAction} 
+              onChange={(val) => {
+                setFilterAction(val);
+                setSearchTriggered(false);
+              }} 
+              style={{ width: 160 }} 
+              disabled={!selectedUser}
+            >
+              <Option value="all">All Actions</Option>
+              {uniqueActions.map(a => <Option key={a} value={a}>{a.replace(/_/g, ' ')}</Option>)}
+            </Select>
+          </div>
+
+          {/* 4. Date Range */}
+          <div>
+            <label className="block text-xs font-bold text-gray-500 mb-1">Time Range</label>
+            <RangePicker 
+              onChange={(val) => {
+                setDateRange(val);
+                setSearchTriggered(false);
+              }} 
+            />
+          </div>
+
+          {/* 5. Search Button */}
+          <Button 
+            type="primary" 
+            icon={<SearchOutlined />} 
+            onClick={handleSearch} 
+            className="bg-black text-brand-mint h-8 font-bold border-none"
+          >
+            Enter Search
           </Button>
         </div>
       </div>
 
-      {/* Nếu chưa chọn user thì hiển thị thông báo */}
-      {!selectedUser ? (
-        <div className="flex flex-col items-center justify-center py-20 text-gray-400">
-          <UserOutlined className="text-5xl mb-4 opacity-50" />
-          <p className="font-semibold text-lg">Chưa chọn nhân viên</p>
-          <p className="text-sm">Hãy chọn một nhân viên ở góc trên bên phải để xem lịch sử hoạt động.</p>
-        </div>
+      {/* Bảng Logs */}
+      {!searchTriggered ? (
+        <Empty 
+          image={Empty.PRESENTED_IMAGE_SIMPLE}
+          description={<span className="text-gray-400">Select filters and press "Enter Search"</span>} 
+          className="py-20" 
+        />
       ) : (
         <Table 
           columns={columns} 
           dataSource={filteredLogs} 
           rowKey="_id" 
           loading={loading}
-          pagination={{ pageSize: 10 }} 
+          pagination={{ pageSize: 20, showSizeChanger: false }} // Phân trang 20
           className="border border-gray-100 rounded-xl overflow-hidden"
         />
       )}
