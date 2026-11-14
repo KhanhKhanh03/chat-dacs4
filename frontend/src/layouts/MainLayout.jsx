@@ -6,8 +6,7 @@ import {
   DashboardOutlined, CalendarOutlined, FolderOutlined
 } from '@ant-design/icons';
 import { Outlet, useNavigate, useLocation } from 'react-router-dom';
-import { mockCurrentUser } from '../mocks/data';
-// Đảm bảo file ảnh này có trong thư mục assets
+import { useAuth } from '../contexts/AuthContext'; // Import AuthContext
 import logoKoQo from '../assets/logo-koqo.png'; 
 
 const { Header, Sider, Content } = Layout;
@@ -15,26 +14,34 @@ const { Header, Sider, Content } = Layout;
 export default function MainLayout() {
   const navigate = useNavigate();
   const location = useLocation();
+  const { user, logout } = useAuth(); // Lấy thông tin user và hàm logout từ Context
   const [isDarkMode, setIsDarkMode] = useState(false);
 
-  // Menu Sidebar (Đã dịch sang tiếng Anh)
+  // Menu Sidebar
   const menuItems = [
-  { key: '/dashboard', icon: <DashboardOutlined />, label: 'Dashboard' },
-  { key: '/chat', icon: <MessageOutlined />, label: 'Internal Chat' },
-  { key: '/tasks', icon: <ProjectOutlined />, label: 'Task Management' },
-  { key: '/calendar', icon: <CalendarOutlined />, label: 'Company Calendar' },
-  { key: '/documents', icon: <FolderOutlined />, label: 'Documents' },
-  { key: '/announcements', icon: <BellOutlined />, label: 'Announcements' },
-  { type: 'divider' }, // Dấu gạch ngang phân cách
-  { key: '/profile', icon: <UserOutlined />, label: 'My Profile' },
-  { key: '/admin/settings', icon: <SettingOutlined />, label: 'Admin Settings' },
-];
+    { key: '/dashboard', icon: <DashboardOutlined />, label: 'Dashboard' },
+    { key: '/chat', icon: <MessageOutlined />, label: 'Internal Chat' },
+    { key: '/tasks', icon: <ProjectOutlined />, label: 'Task Management' },
+    { key: '/calendar', icon: <CalendarOutlined />, label: 'Company Calendar' },
+    { key: '/documents', icon: <FolderOutlined />, label: 'Documents' },
+    { key: '/announcements', icon: <BellOutlined />, label: 'Announcements' },
+    { type: 'divider' },
+    { key: '/profile', icon: <UserOutlined />, label: 'My Profile' },
+    // Chỉ hiện Admin Settings nếu là admin
+    ...(user?.role === 'admin' ? [{ key: '/admin/settings', icon: <SettingOutlined />, label: 'Admin Settings' }] : []),
+  ];
+
+  // Hàm xử lý Đăng xuất
+  const handleLogout = () => {
+    logout(); // Xóa token và user khỏi localStorage/Context
+    navigate('/login'); // Chuyển hướng về trang đăng nhập
+  };
 
   // Menu Dropdown Avatar
   const userMenuItems = [
     { key: 'profile', icon: <UserOutlined />, label: 'My Profile', onClick: () => navigate('/profile') },
     { type: 'divider' },
-    { key: 'logout', icon: <LogoutOutlined />, label: 'Log Out', danger: true, onClick: () => console.log('Logout') },
+    { key: 'logout', icon: <LogoutOutlined />, label: 'Log Out', danger: true, onClick: handleLogout }, // Gắn hàm handleLogout
   ];
 
   // Dropdown thông báo
@@ -59,13 +66,11 @@ export default function MainLayout() {
         {/* Logo & Company Name */}
         <div 
           className={`h-16 flex items-center px-4 border-b ${isDarkMode ? 'border-gray-700' : 'border-gray-200'} flex-shrink-0 cursor-pointer gap-3`} 
-          onClick={() => navigate('/chat')}
+          onClick={() => navigate('/dashboard')}
         >
-          {/* Logo được bo góc (rounded-xl), có viền trắng/đen để nổi bật */}
           <div className="w-9 h-9 rounded-xl overflow-hidden border-2 border-black bg-white flex-shrink-0">
             <img src={logoKoQo} alt="KoQo Logo" className="w-full h-full object-cover" /> 
           </div>
-          {/* Tên công ty */}
           <span className={`text-xl font-black tracking-tight ${isDarkMode ? 'text-white' : 'text-black'}`}>
             KoQo<span className="text-green-500">-Tech</span>
           </span>
@@ -106,7 +111,7 @@ export default function MainLayout() {
           alignItems: 'center', 
           justifyContent: 'space-between',
           height: 64,
-          flexShrink: 0 // Không cho Topbar bị co lại
+          flexShrink: 0
         }}>
           
           {/* Ô Tìm kiếm toàn cục */}
@@ -121,13 +126,11 @@ export default function MainLayout() {
           {/* Icons & Avatar */}
           <div className="flex items-center gap-6">
             
-            {/* Trạng thái Online */}
             <div className="flex items-center gap-2 text-sm font-medium text-gray-500">
               <Badge status="success" />
               <span className="hidden md:block">Online</span>
             </div>
 
-            {/* Dark Mode Switch */}
             <Tooltip title="Toggle Theme">
               <Switch 
                 checked={isDarkMode} 
@@ -138,22 +141,24 @@ export default function MainLayout() {
               />
             </Tooltip>
 
-            {/* Chuông thông báo */}
             <Dropdown menu={{ items: notificationItems }} trigger={['click']} placement="bottomRight" arrow>
               <Badge count={3} size="small" color="#000000">
                 <BellOutlined className={`text-xl cursor-pointer hover:text-black transition ${isDarkMode ? 'text-gray-300' : 'text-gray-600'}`} />
               </Badge>
             </Dropdown>
 
-            {/* Avatar Dropdown */}
+            {/* Avatar Dropdown (Lấy thông tin user thật) */}
             <Dropdown menu={{ items: userMenuItems }} trigger={['click']} placement="bottomRight" arrow>
               <div className="flex items-center gap-2 cursor-pointer hover:bg-gray-100 py-1 px-2 rounded-lg transition">
-                <Avatar 
-                  src={mockCurrentUser.avatar} 
-                  className="border-2 border-black" 
-                />
+                {user?.avatar && user.avatar !== 'none' ? (
+                  <Avatar src={user.avatar} className="border-2 border-black" />
+                ) : (
+                  <Avatar className="bg-brand-mint text-black border-2 border-black font-bold">
+                    {user?.fullName?.charAt(0) || 'U'}
+                  </Avatar>
+                )}
                 <span className={`text-sm font-bold hidden md:block ${isDarkMode ? 'text-gray-200' : 'text-black'}`}>
-                  {mockCurrentUser.fullName}
+                  {user?.fullName || 'User'}
                 </span>
                 <DownOutlined className="text-xs text-gray-500" />
               </div>
@@ -163,11 +168,10 @@ export default function MainLayout() {
 
         {/* Nội dung các trang */}
         <Content style={{ 
-          background: isDarkMode ? '#000000' : '#F3F4F6', // Màu nền Light Gray
-          overflow: 'hidden', // Ẩn thanh cuộn của Layout tổng
+          background: isDarkMode ? '#000000' : '#F3F4F6',
+          overflow: 'hidden',
           height: 'calc(100vh - 64px)' 
         }}>
-          {/* Cuộn bên trong khu vực nội dung (Outlet) để không bị lộ thanh cuộn */}
           <div className="h-full overflow-y-auto custom-scrollbar">
             <Outlet />
           </div>

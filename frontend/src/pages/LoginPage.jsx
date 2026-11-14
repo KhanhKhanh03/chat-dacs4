@@ -1,68 +1,70 @@
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Input, Button, Form, message, Checkbox } from 'antd';
-import {
-  Lock,
-  User,
-  ShieldCheck,
-  ArrowRight,
-  Sparkles,
-  Building2,
-  Fingerprint,
-} from 'lucide-react';
+import { Input, Button, Form, message, Checkbox, Spin } from 'antd';
+import { Lock, User, ShieldCheck, ArrowRight, Sparkles, Building2, Fingerprint } from 'lucide-react';
 import logoKoQo from '../assets/logo-koqo.png';
 import bgBuilding from '../assets/building.jpg';
-import { mockUsers } from '../mocks/data';
+import { authApi } from '../api/authApi';
+import { useAuth } from '../contexts/AuthContext';
 
 export default function LoginPage() {
   const navigate = useNavigate();
+  const { login } = useAuth(); // Lấy hàm login từ Context
   const [loading, setLoading] = useState(false);
-  const [errorCount, setErrorCount] = useState(0);
   const [lockoutTime, setLockoutTime] = useState(0);
-
-  const handleLogin = (values) => {
-    setLoading(true);
-
-    setTimeout(() => {
-      // Giả lập logic kiểm tra tài khoản (Mã NV: EMP-8892, MK: 123456)
-      const user = mockUsers.find(
-        (u) =>
-          u.employeeId === values.employeeId &&
-          values.password === '123456'
-      );
-
-      if (user) {
-        message.success('Login successful!');
-        navigate('/chat');
+  const [attemptsLeft, setAttemptsLeft] = useState(null); 
+  const handleLogin = async (values) => {
+    try {
+      setLoading(true);
+      const response = await authApi.login(values.employeeId, values.password);
+      
+      // Lưu token và thông tin user vào Context
+      login(response.data.user, response.data.token);
+      
+      message.success('Login successful!');
+      setAttemptsLeft(null);
+      // Redirect về trang Chat
+      navigate('/chat');
+    } catch (error) {
+      const errData = error.response?.data;
+      setAttemptsLeft(null);
+      
+      if (error.response?.status === 429) {
+        // Xử lý đếm ngược 30s
+        setLockoutTime(errData.lockoutTime);
+        message.error(errData.message);
+        
+        const timer = setInterval(() => {
+          setLockoutTime((prev) => {
+            if (prev <= 1) {
+              clearInterval(timer);
+              return 0;
+            }
+            return prev - 1;
+          });
+        }, 1000);
       } else {
-        setLoading(false);
-        const newCount = errorCount + 1;
-        setErrorCount(newCount);
-
-        if (newCount >= 3) {
-          message.error(
-            'Too many failed attempts. Please try again in 30 seconds!'
-          );
-          setLockoutTime(30);
-
-          const timer = setInterval(() => {
-            setLockoutTime((prev) => {
-              if (prev <= 1) {
-                clearInterval(timer);
-                setErrorCount(0);
-                return 0;
-              }
-              return prev - 1;
-            });
-          }, 1000);
-        } else {
-          message.error(
-            `Invalid ID or password. ${3 - newCount} attempts remaining.`
-          );
+        message.error(errData?.message || 'Đăng nhập thất bại. Vui lòng kiểm tra lại!');
+        if (error.response?.status === 401) {
+          setAttemptsLeft(errData?.attemptsRemaining ?? null);
         }
       }
-    }, 900);
+    } finally {
+      setLoading(false);
+    }
   };
+
+  // Hiển thị màn hình Loading toàn trang khi đang đăng nhập
+  if (loading) {
+    return (
+      <div className="flex h-screen w-full items-center justify-center bg-[#f4f6f5]">
+        <div className="flex flex-col items-center">
+          <Spin size="large" />
+          <p className="mt-4 text-gray-600 font-semibold">Verifying secure credentials...</p>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <main className="h-screen w-full bg-[#f4f6f5] font-sans lg:grid lg:grid-cols-2 overflow-hidden">
@@ -178,86 +180,53 @@ export default function LoginPage() {
 
       {/* RIGHT: LOGIN */}
       <section className="relative flex h-full flex-col justify-between overflow-hidden px-5 py-5 sm:px-8 sm:py-6 lg:px-10 xl:px-16">
-        {/* Subtle background glow */}
         <div className="pointer-events-none absolute -right-32 -top-32 h-96 w-96 rounded-full bg-[#a3f36b]/10 blur-[100px]" />
 
-        {/* Login card */}
         <div className="relative z-10 mx-auto my-auto w-full max-w-[480px]">
           <div className="rounded-[24px] border border-white bg-white p-6 shadow-[0_20px_60px_rgba(20,35,25,0.08)] sm:p-8">
+            
             {/* Form heading */}
             <div className="mb-6">
               <div className="mb-4 flex h-10 w-10 items-center justify-center rounded-xl bg-[#eff8e9] text-[#5d913e]">
                 <Lock size={19} strokeWidth={2} />
               </div>
-
-              <p className="mb-1.5 text-[10px] font-bold uppercase tracking-[0.2em] text-[#6b9850]">
-                Welcome to KoQo-Tech
-              </p>
-              <h2 className="text-[26px] font-bold tracking-[-0.04em] text-[#111a14] sm:text-[30px]">
-                Sign in to your workspace
-                <span className="text-[#83bd5c]">.</span>
-              </h2>
-              <p className="mt-2 text-[12px] leading-5 text-gray-500">
-                Enter your employee credentials to securely access your company workspace.
-              </p>
+              <p className="mb-1.5 text-[10px] font-bold uppercase tracking-[0.2em] text-[#6b9850]">Welcome to KoQo-Tech</p>
+              <h2 className="text-[26px] font-bold tracking-[-0.04em] text-[#111a14] sm:text-[30px]">Sign in to your workspace<span className="text-[#83bd5c]">.</span></h2>
+              <p className="mt-2 text-[12px] leading-5 text-gray-500">Enter your employee credentials to securely access your company workspace.</p>
             </div>
 
             <Form
               layout="vertical"
               onFinish={handleLogin}
-              disabled={lockoutTime > 0 || loading}
+              disabled={lockoutTime > 0}
               requiredMark={false}
-              autoComplete="on"
               className="login-form"
             >
               <Form.Item
                 name="employeeId"
-                label={
-                  <span className="text-[11px] font-bold uppercase tracking-[0.12em] text-[#344238]">
-                    Employee ID <span className="text-red-500">*</span>
-                  </span>
-                }
-                rules={[
-                  {
-                    required: true,
-                    message: 'Please enter your Employee ID!',
-                  },
-                ]}
+                label={<span className="text-[11px] font-bold uppercase tracking-[0.12em] text-[#344238]">Employee ID <span className="text-red-500">*</span></span>}
+                rules={[{ required: true, message: 'Please enter your Employee ID!' }]}
                 className="mb-1"
               >
                 <Input
                   size="large"
                   prefix={<User className="mr-2 h-[16px] w-[16px] text-gray-400" />}
-                  placeholder="e.g. EMP-8892"
+                  placeholder="e.g. NV-8892"
                   className="!h-[46px] !rounded-xl !border-[#e4e9e4] !bg-[#fafcf9] !px-4 text-sm transition-all hover:!border-[#a3c78b] focus:!border-[#79ad58]"
                 />
               </Form.Item>
 
-              <p className="mb-4 mt-1 text-[11px] text-gray-400">
-                Use the employee ID provided by your HR or IT team.
-              </p>
+              <p className="mb-4 mt-1 text-[11px] text-gray-400">Use the employee ID provided by your HR or IT team.</p>
 
               <Form.Item
                 name="password"
                 label={
                   <div className="flex w-full items-center justify-between">
-                    <span className="text-[11px] font-bold uppercase tracking-[0.12em] text-[#344238]">
-                      Password <span className="text-red-500">*</span>
-                    </span>
-                    <a
-                      href="#"
-                      className="text-[11px] font-semibold text-[#668d50] transition-colors hover:text-[#355d27]"
-                    >
-                      Forgot password?
-                    </a>
+                    <span className="text-[11px] font-bold uppercase tracking-[0.12em] text-[#344238]">Password <span className="text-red-500">*</span></span>
+                    <a href="#" className="text-[11px] font-semibold text-[#668d50] transition-colors hover:text-[#355d27]">Forgot password?</a>
                   </div>
                 }
-                rules={[
-                  {
-                    required: true,
-                    message: 'Please enter your password!',
-                  },
-                ]}
+                rules={[{ required: true, message: 'Please enter your password!' }]}
                 className="mb-4"
               >
                 <Input.Password
@@ -267,30 +236,24 @@ export default function LoginPage() {
                   className="!h-[46px] !rounded-xl !border-[#e4e9e4] !bg-[#fafcf9] !px-4 text-sm transition-all hover:!border-[#a3c78b] focus:!border-[#79ad58]"
                 />
               </Form.Item>
-
+              {attemptsLeft !== null && attemptsLeft > 0 && (
+                <div className="mb-4 -mt-2 text-[12px] font-bold text-red-500">
+              ⚠️ You have {attemptsLeft} attempts remaining.
+              </div>
+              )}
               <Form.Item className="mb-5">
-                <Checkbox className="text-xs font-medium text-gray-500">
-                  Remember this device
-                  <span className="ml-1 text-gray-400">(30 days)</span>
-                </Checkbox>
+                <Checkbox className="text-xs font-medium text-gray-500">Remember this device<span className="ml-1 text-gray-400">(30 days)</span></Checkbox>
               </Form.Item>
 
               <Button
                 type="primary"
                 htmlType="submit"
-                loading={loading}
                 className={`!flex !h-[48px] !w-full items-center justify-center !rounded-xl !border-0 !text-[13px] !font-bold !shadow-[0_8px_20px_rgba(116,171,79,0.18)] transition-all ${
-                  lockoutTime > 0
-                    ? '!bg-gray-300 !text-gray-600'
-                    : '!bg-[#a3e477] !text-[#15200f] hover:!-translate-y-0.5 hover:!bg-[#91d765] hover:!shadow-[0_12px_25px_rgba(116,171,79,0.25)]'
+                  lockoutTime > 0 ? '!bg-gray-300 !text-gray-600' : '!bg-[#a3e477] !text-[#15200f] hover:!-translate-y-0.5 hover:!bg-[#91d765] hover:!shadow-[0_12px_25px_rgba(116,171,79,0.25)]'
                 }`}
               >
-                {lockoutTime > 0 ? (
-                  `Try again in ${lockoutTime}s`
-                ) : (
-                  <span className="flex items-center gap-2">
-                    Sign in to workspace <ArrowRight size={16} />
-                  </span>
+                {lockoutTime > 0 ? `Try again in ${lockoutTime}s` : (
+                  <span className="flex items-center gap-2">Sign in to workspace <ArrowRight size={16} /></span>
                 )}
               </Button>
             </Form>
@@ -301,12 +264,8 @@ export default function LoginPage() {
                 <ShieldCheck size={15} />
               </div>
               <div>
-                <p className="text-[11px] font-bold text-[#344238]">
-                  Your security matters
-                </p>
-                <p className="mt-0.5 text-[10px] leading-relaxed text-gray-500">
-                  Login sessions are security-logged and access is managed according to your company role and permissions.
-                </p>
+                <p className="text-[11px] font-bold text-[#344238]">Your security matters</p>
+                <p className="mt-0.5 text-[10px] leading-relaxed text-gray-500">Login sessions are security-logged and access is managed according to your company role and permissions.</p>
               </div>
             </div>
           </div>

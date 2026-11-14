@@ -5,7 +5,7 @@ const cors = require('cors');
 
 // Import các Routes
 const adminRoutes = require('./routes/adminRoutes');
-
+const authRoutes = require('./routes/authRoutes');
 const app = express();
 
 // ================= MIDDLEWARE =================
@@ -36,6 +36,7 @@ app.get('/api/health', (req, res) => {
 // Sử dụng Routes Quản trị (Admin)
 app.use('/api/admin', adminRoutes);
 
+app.use('/api/auth', authRoutes);
 // ================= XỬ LÝ LỖI TOÀN CỤC =================
 // Nếu gọi sai đường dẫn API
 app.use((req, res, next) => {
