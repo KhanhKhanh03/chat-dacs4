@@ -21,4 +21,4 @@ const verifyToken = (req, res, next) => {
 router.post('/login', login);
 router.get('/me', verifyToken, getMe);
 
-module.exports = router;
+module.exports = { router, verifyToken };
