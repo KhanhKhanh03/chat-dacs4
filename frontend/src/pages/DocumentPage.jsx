@@ -1,31 +1,13 @@
-import { useMemo, useRef, useState } from 'react';
-import { Card, Button, Input, Tag, Modal, Empty, message } from 'antd';
+import { useState, useEffect, useRef } from 'react';
+import { Card, Button, Input, Tag, Modal, Empty, message, Progress, Select, Dropdown, Form , Upload as AntUpload} from 'antd';
 import {
   Folder, FileText, FileImage, FileSpreadsheet, File, Upload, Search,
   MoreVertical, Download, Eye, Users, FolderOpen, Plus, Share2,
-  LockKeyhole, X, CloudUpload, ArrowUpRight
+  LockKeyhole, X, CloudUpload, Trash2, Star, Edit, Grid, List, RotateCcw, History
 } from 'lucide-react';
-
-const INITIAL_FOLDERS = [
-  { id: 1, name: 'KoQo Chat Project', files: 12, color: 'bg-blue-50 text-blue-600', scope: 'department' },
-  { id: 2, name: 'Design System', files: 8, color: 'bg-[#90EE90]/30 text-green-800', scope: 'shared' },
-  { id: 3, name: 'HR Documents', files: 5, color: 'bg-orange-50 text-orange-600', scope: 'department' },
-  { id: 4, name: 'Marketing Plan', files: 20, color: 'bg-purple-50 text-purple-600', scope: 'shared' },
-];
-
-const INITIAL_FILES = [
-  { id: 1, name: 'System_Architecture.pdf', type: 'pdf', size: '2.4 MB', date: '2026-11-08', uploader: 'Khanh', scope: 'shared', folder: 'KoQo Chat Project' },
-  { id: 2, name: 'Weekly_Report_1.docx', type: 'doc', size: '1.1 MB', date: '2026-11-08', uploader: 'Quynh', scope: 'my', folder: 'Personal Documents' },
-  { id: 3, name: 'UI_Demo.png', type: 'img', size: '4.5 MB', date: '2026-11-07', uploader: 'Khanh', scope: 'department', folder: 'Design System' },
-  { id: 4, name: 'Marketing_Plan.xlsx', type: 'excel', size: '850 KB', date: '2026-11-06', uploader: 'Minh', scope: 'shared', folder: 'Marketing Plan' },
-  { id: 5, name: 'Meeting_Notes.docx', type: 'doc', size: '720 KB', date: '2026-11-05', uploader: 'Quynh', scope: 'my', folder: 'Personal Documents' },
-];
-
-const CATEGORIES = [
-  { key: 'my', label: 'My Documents', icon: LockKeyhole },
-  { key: 'shared', label: 'Shared Documents', icon: Share2 },
-  { key: 'department', label: 'Department Documents', icon: Users },
-];
+import dayjs from 'dayjs';
+import { documentApi } from '../api/documentApi';
+import { useAuth } from '../contexts/AuthContext';
 
 const getFileInfo = (type) => {
   const config = {
@@ -38,371 +20,351 @@ const getFileInfo = (type) => {
   return config[type] || config.other;
 };
 
-const getFileType = (fileName) => {
-  const ext = fileName.split('.').pop()?.toLowerCase();
-  if (ext === 'pdf') return 'pdf';
-  if (['doc', 'docx'].includes(ext)) return 'doc';
-  if (['png', 'jpg', 'jpeg', 'gif', 'webp'].includes(ext)) return 'img';
-  if (['xls', 'xlsx', 'csv'].includes(ext)) return 'excel';
-  return 'other';
-};
-
-const formatFileSize = (bytes) => {
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(0)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-};
-
 export default function DocumentPage() {
-  const [activeCategory, setActiveCategory] = useState('my');
+  const { user } = useAuth();
+  const [activeTab, setActiveTab] = useState('my'); // my, shared, department, starred, trash
+  const [files, setFiles] = useState([]);
+  const [loading, setLoading] = useState(true);
+  
+  // Bộ lọc & Sắp xếp & View
   const [searchText, setSearchText] = useState('');
-  const [files, setFiles] = useState(INITIAL_FILES);
-  const [folders] = useState(INITIAL_FOLDERS);
+  const [sortBy, setSortBy] = useState('newest');
+  const [viewMode, setViewMode] = useState('grid'); // grid | list
+
+  // Modals & States
   const [selectedFile, setSelectedFile] = useState(null);
-  const [selectedFolder, setSelectedFolder] = useState(null);
+  const [previewFile, setPreviewFile] = useState(null);
+  const [isUploadOpen, setIsUploadOpen] = useState(false);
+  const [fileList, setFileList] = useState([]);
+  const [uploadForm] = Form.useForm();
+  
+  const [isRenameOpen, setIsRenameOpen] = useState(false);
+  const [renameValue, setRenameValue] = useState('');
 
   const fileInputRef = useRef(null);
   const [messageApi, contextHolder] = message.useMessage();
 
-  const filteredFiles = useMemo(() => {
-    return files.filter((file) => {
-      const matchesCategory = file.scope === activeCategory;
-      const matchesSearch =
-        file.name.toLowerCase().includes(searchText.toLowerCase()) ||
-        file.uploader.toLowerCase().includes(searchText.toLowerCase()) ||
-        file.folder.toLowerCase().includes(searchText.toLowerCase());
-      const matchesFolder = !selectedFolder || file.folder === selectedFolder;
-      return matchesCategory && matchesSearch && matchesFolder;
-    });
-  }, [files, activeCategory, searchText, selectedFolder]);
-
-  const categoryFiles = files.filter((file) => file.scope === activeCategory);
-  const categoryInfo = CATEGORIES.find((item) => item.key === activeCategory);
-
-  const categoryCounts = {
-    my: files.filter((f) => f.scope === 'my').length,
-    shared: files.filter((f) => f.scope === 'shared').length,
-    department: files.filter((f) => f.scope === 'department').length,
-  };
-
-  const handleCategoryChange = (category) => {
-    setActiveCategory(category);
-    setSelectedFolder(null);
-    setSearchText('');
-  };
-
-  const handleFolderClick = (folder) => {
-    if (folder.scope !== activeCategory) setActiveCategory(folder.scope);
-    setSelectedFolder(folder.name);
-  };
-
-  const handleUpload = (event) => {
-    const selectedFiles = Array.from(event.target.files || []);
-    if (!selectedFiles.length) return;
-
-    const newFiles = selectedFiles.map((file) => ({
-      id: Date.now() + Math.random(),
-      name: file.name,
-      type: getFileType(file.name),
-      size: formatFileSize(file.size),
-      date: new Date().toISOString().slice(0, 10),
-      uploader: 'You',
-      scope: activeCategory,
-      folder: selectedFolder || 'New Documents',
-      originalFile: file,
-    }));
-
-    setFiles((prev) => [...newFiles, ...prev]);
-    setSelectedFolder(null);
-    messageApi.success(`Added ${newFiles.length} documents to the list!`);
-    event.target.value = '';
-  };
-
-  const handleDownload = (file) => {
-    if (!file.originalFile) {
-      messageApi.info('This is sample data. The original file is not stored in the system.');
-      return;
+  // Fetch dữ liệu
+  const fetchFiles = async () => {
+    try {
+      setLoading(true);
+      const res = await documentApi.getAll({
+        scope: activeTab,
+        search: searchText,
+        sort: sortBy,
+        trash: activeTab === 'trash'
+      });
+      setFiles(res.data);
+    } catch (error) {
+      messageApi.error('Failed to load documents');
+    } finally {
+      setLoading(false);
     }
-    const url = URL.createObjectURL(file.originalFile);
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = file.name;
-    link.click();
-    URL.revokeObjectURL(url);
   };
+
+  useEffect(() => { fetchFiles(); }, [activeTab, searchText, sortBy]);
+
+  // Upload
+  const handleUpload = async (values) => {
+    if (fileList.length === 0) return messageApi.warning('Please select a file to upload');
+    
+    const formData = new FormData();
+    formData.append('file', fileList[0].originFileObj);
+    formData.append('scope', activeTab === 'starred' || activeTab === 'trash' ? 'my' : activeTab);
+    formData.append('folder', values.folder || 'General');
+
+    try {
+      await documentApi.upload(formData);
+      messageApi.success('File uploaded successfully');
+      setIsUploadOpen(false);
+      setFileList([]);
+      uploadForm.resetFields();
+      fetchFiles();
+    } catch (error) {
+      messageApi.error('Upload failed');
+    }
+  };
+
+  // Star / Trash / Delete
+  const handleToggleStar = async (e, id) => {
+    e.stopPropagation();
+    try {
+      const res = await documentApi.toggleStar(id);
+      setFiles(prev => prev.map(f => f._id === id ? { ...f, starredBy: res.data.starredBy } : f));
+    } catch (error) {}
+  };
+
+  const handleTrash = async (e, id) => {
+    e.stopPropagation();
+    try {
+      await documentApi.toggleTrash(id);
+      messageApi.success(activeTab === 'trash' ? 'File restored' : 'Moved to trash');
+      fetchFiles();
+    } catch (error) {}
+  };
+
+  const handleDeletePermanent = async (e, id) => {
+    e.stopPropagation();
+    if (window.confirm('Are you sure you want to permanently delete this file?')) {
+      try {
+        await documentApi.deletePermanent(id);
+        messageApi.success('Deleted permanently');
+        fetchFiles();
+      } catch (error) {}
+    }
+  };
+
+  // Rename
+  const handleRename = async () => {
+    try {
+      await documentApi.rename(selectedFile._id, renameValue);
+      messageApi.success('File renamed');
+      setIsRenameOpen(false);
+      setSelectedFile(null);
+      fetchFiles();
+    } catch (error) {}
+  };
+
+  // Tính dung lượng Storage (Giả lập tính từ mảng files hiện tại)
+  const totalStorageMB = files.reduce((acc, file) => acc + parseFloat(file.size), 0);
+  const storageQuotaMB = 1000; // 1GB limit
+  const storagePercent = Math.min((totalStorageMB / storageQuotaMB) * 100, 100);
+
+  const SIDEBAR_ITEMS = [
+    { key: 'my', label: 'My Documents', icon: LockKeyhole },
+    { key: 'shared', label: 'Shared Documents', icon: Share2 },
+    { key: 'department', label: 'Department', icon: Users },
+    { key: 'starred', label: 'Starred', icon: Star },
+    { key: 'trash', label: 'Trash', icon: Trash2 },
+  ];
 
   return (
-    <div className="h-full min-h-0 w-full overflow-hidden bg-[#F3F4F6]">
+    <div className="h-full min-h-0 w-full overflow-hidden bg-[#F3F4F6] flex">
       {contextHolder}
-
-      <div className="h-full overflow-y-auto custom-scrollbar">
-        <div className="mx-auto w-full max-w-[1600px] space-y-6 p-4 sm:p-5 lg:p-6">
-
-          {/* Page Heading */}
-          <section className="flex flex-wrap items-center justify-between gap-4">
-            <div>
-              <div className="mb-1 flex items-center gap-2 text-[10px] font-bold uppercase tracking-widest text-[#65C765]">
-                <FolderOpen size={14} /> Workspace / Storage
-              </div>
-              <h1 className="text-2xl font-black tracking-tight text-black sm:text-3xl">Document Management</h1>
-              <p className="mt-1 text-sm text-gray-500">Manage, store, and share internal documents.</p>
-            </div>
-
-            <Button
-              onClick={() => fileInputRef.current?.click()}
-              className="flex h-10 items-center gap-2 rounded-xl border-none bg-black px-5 font-bold text-[#90EE90] shadow-sm hover:!bg-gray-800 hover:!text-[#90EE90]"
-            >
-              <Upload size={16} /> Upload Document
-            </Button>
-
-            <input ref={fileInputRef} type="file" multiple className="hidden" onChange={handleUpload} />
-          </section>
-
-          {/* Document Categories */}
-          <section className="grid grid-cols-1 gap-3 md:grid-cols-3">
-            {CATEGORIES.map((category) => {
-              const Icon = category.icon;
-              const isActive = activeCategory === category.key;
-
-              return (
-                <button
-                  key={category.key}
-                  onClick={() => handleCategoryChange(category.key)}
-                  className={`flex items-center gap-3 rounded-2xl border p-4 text-left transition-all duration-200 ${
-                    isActive ? 'border-[#90EE90] bg-[#90EE90]/15 shadow-sm' : 'border-gray-200 bg-white hover:border-[#90EE90] hover:shadow-sm'
-                  }`}
-                >
-                  <div className={`rounded-xl p-3 ${isActive ? 'bg-black text-[#90EE90]' : 'bg-gray-100 text-gray-600'}`}>
-                    <Icon size={20} />
-                  </div>
-                  <div className="min-w-0 flex-1">
-                    <h3 className="truncate text-sm font-bold text-black">{category.label}</h3>
-                  </div>
-                  <div className="text-right flex items-center gap-2">
-                    <span className="text-lg font-black text-black">{categoryCounts[category.key]}</span>
-                    <ArrowUpRight size={16} className={isActive ? 'text-green-700' : 'text-gray-300'} />
-                  </div>
-                </button>
-              );
-            })}
-          </section>
-
-          {/* Folders */}
-          <section>
-            <div className="mb-3 flex items-center justify-between">
-              <h2 className="text-lg font-black text-black">Folders</h2>
-              <span className="text-xs font-semibold text-gray-500">
-                {folders.filter((folder) => folder.scope === activeCategory).length} folders
-              </span>
-            </div>
-
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
-              {folders.filter((folder) => folder.scope === activeCategory).map((folder) => (
-                <button
-                  key={folder.id}
-                  onClick={() => handleFolderClick(folder)}
-                  className={`rounded-2xl border bg-white p-4 text-left transition-all hover:-translate-y-1 hover:shadow-md ${
-                    selectedFolder === folder.name ? 'border-[#65C765] bg-[#F8FFF8]' : 'border-gray-200'
-                  }`}
-                >
-                  <div className="mb-4 flex items-start justify-between">
-                    <div className={`rounded-xl p-3 ${folder.color}`}><Folder size={24} /></div>
-                    <MoreVertical size={18} className="text-gray-300" />
-                  </div>
-                  <h3 className="truncate text-sm font-bold text-black">{folder.name}</h3>
-                  <div className="mt-2 flex items-center justify-between">
-                    <span className="text-xs text-gray-500">{folder.files} documents</span>
-                    <ArrowUpRight size={15} className="text-gray-300" />
-                  </div>
-                </button>
-              ))}
-            </div>
-          </section>
-
-          {/* File List */}
-          <section>
-            <Card bordered={false} className="rounded-2xl shadow-sm border border-gray-200" styles={{ body: { padding: 0 } }}>
-              
-              {/* File List Header */}
-              <div className="flex flex-col justify-between gap-4 border-b border-gray-100 p-4 sm:flex-row sm:items-center sm:p-5">
-                <div>
-                  <div className="flex flex-wrap items-center gap-2">
-                    <h2 className="text-lg font-black text-black">{categoryInfo?.label}</h2>
-                    <Tag className="m-0 rounded-full border-none bg-[#90EE90]/30 px-2.5 font-bold text-green-800">
-                      {filteredFiles.length} files
-                    </Tag>
-                  </div>
-                  <p className="mt-1 text-xs text-gray-500">
-                    {selectedFolder ? `Viewing folder: ${selectedFolder}` : 'Document list in the selected area'}
-                  </p>
-                </div>
-
-                <div className="flex flex-wrap items-center gap-2">
-                  <Input
-                    value={searchText}
-                    onChange={(event) => setSearchText(event.target.value)}
-                    placeholder="Search documents..."
-                    prefix={<Search size={16} className="text-gray-400" />}
-                    allowClear
-                    className="h-10 w-full rounded-xl sm:w-72"
-                  />
-                  {/* Đã xóa nút Upload ở đây */}
-                </div>
-              </div>
-
-              {/* Active Folder Filter */}
-              {selectedFolder && (
-                <div className="flex items-center justify-between border-b border-gray-100 bg-[#F8FFF8] px-4 py-3 sm:px-5">
-                  <div className="flex items-center gap-2 text-xs font-semibold text-gray-600">
-                    <Folder size={15} className="text-green-700" /> {selectedFolder}
-                  </div>
-                  <button onClick={() => setSelectedFolder(null)} className="flex items-center gap-1 text-xs font-bold text-gray-500 hover:text-black">
-                    <X size={13} /> Clear filter
-                  </button>
-                </div>
-              )}
-
-              {/* Table Header */}
-              <div className="hidden grid-cols-12 gap-3 bg-gray-50 px-5 py-3 text-[10px] font-black uppercase tracking-wider text-gray-400 lg:grid">
-                <div className="col-span-5">File Name</div>
-                <div className="col-span-2">Owner</div>
-                <div className="col-span-2">Folder</div>
-                <div className="col-span-1">Size</div>
-                <div className="col-span-2 text-right">Last Modified</div>
-              </div>
-
-              {/* File Rows */}
-              <div className="divide-y divide-gray-100">
-                {filteredFiles.length > 0 ? (
-                  filteredFiles.map((file) => {
-                    const fileInfo = getFileInfo(file.type);
-                    const Icon = fileInfo.icon;
-
-                    return (
-                      <div key={file.id} className="group flex flex-col gap-3 px-4 py-4 transition-colors hover:bg-gray-50/50 sm:px-5 lg:grid lg:grid-cols-12 lg:items-center lg:gap-3">
-                        
-                        <div className="flex min-w-0 items-center gap-3 lg:col-span-5">
-                          <div className={`shrink-0 rounded-xl p-3 ${fileInfo.color}`}><Icon size={20} /></div>
-                          <div className="min-w-0">
-                            <h3 className="truncate text-sm font-bold text-gray-800">{file.name}</h3>
-                            <div className="mt-1 flex items-center gap-2">
-                              <span className="text-[10px] font-bold text-gray-400">{fileInfo.label}</span>
-                            </div>
-                          </div>
-                        </div>
-
-                        <div className="flex items-center justify-between gap-2 lg:col-span-2 lg:block">
-                          <span className="text-[10px] font-bold uppercase text-gray-400 lg:hidden">Owner</span>
-                          <span className="text-xs font-semibold text-gray-600">{file.uploader}</span>
-                        </div>
-
-                        <div className="flex items-center justify-between gap-2 lg:col-span-2 lg:block">
-                          <span className="text-[10px] font-bold uppercase text-gray-400 lg:hidden">Folder</span>
-                          <span className="truncate text-xs text-gray-500">{file.folder}</span>
-                        </div>
-
-                        <div className="flex items-center justify-between gap-2 lg:col-span-1 lg:block">
-                          <span className="text-[10px] font-bold uppercase text-gray-400 lg:hidden">Size</span>
-                          <span className="text-xs text-gray-500">{file.size}</span>
-                        </div>
-
-                        <div className="flex items-center justify-between gap-2 lg:col-span-2 lg:justify-end">
-                          <span className="text-[10px] font-bold uppercase text-gray-400 lg:hidden">Last Modified</span>
-                          <div className="flex items-center gap-3">
-                            <span className="text-xs font-medium text-gray-500">{file.date}</span>
-                            <button onClick={() => setSelectedFile(file)} title="View details" className="flex h-8 w-8 items-center justify-center rounded-lg text-gray-400 transition hover:bg-gray-200 hover:text-black">
-                              <MoreVertical size={17} />
-                            </button>
-                          </div>
-                        </div>
-
-                        <div className="flex gap-2 lg:hidden">
-                          <Button size="small" onClick={() => setSelectedFile(file)} icon={<Eye size={14} />} className="rounded-lg">Details</Button>
-                          <Button size="small" onClick={() => handleDownload(file)} icon={<Download size={14} />} className="rounded-lg">Download</Button>
-                        </div>
-
-                      </div>
-                    );
-                  })
-                ) : (
-                  <div className="px-5 py-14">
-                    <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={<span className="text-sm text-gray-500">No matching documents found.</span>} />
-                  </div>
-                )}
-              </div>
-
-              {/* Table Footer */}
-              <div className="flex flex-wrap items-center justify-between gap-2 border-t border-gray-100 bg-gray-50 px-4 py-3 sm:px-5">
-                <span className="text-xs text-gray-500">Showing {filteredFiles.length} of {categoryFiles.length} documents</span>
-                
-              </div>
-            </Card>
-          </section>
-
-          {/* Upload Dropzone */}
-          <section className="flex flex-col items-center justify-center gap-3 rounded-2xl border-2 border-dashed border-gray-300 bg-white px-5 py-8 text-center transition hover:border-[#90EE90] hover:bg-[#F8FFF8] cursor-pointer" onClick={() => fileInputRef.current?.click()}>
-            <div className="rounded-2xl bg-[#90EE90]/30 p-3 text-black"><CloudUpload size={26} /></div>
-            <div>
-              <h3 className="text-sm font-bold text-black">Need to upload more documents?</h3>
-              <p className="mt-1 text-xs text-gray-500">Click here or drag and drop files to add them to the list.</p>
-            </div>
-          </section>
-
+      
+      {/* ================= SIDEBAR ================= */}
+      <div className="w-64 bg-white border-r border-gray-200 flex flex-col hidden md:flex shrink-0">
+        <div className="p-6 border-b border-gray-100">
+          <h2 className="text-xl font-black text-black flex items-center gap-2"><FolderOpen size={24} className="text-[#65C765]"/> Documents</h2>
+        </div>
         
+        <div className="p-4 space-y-1 flex-1">
+          {SIDEBAR_ITEMS.map(item => {
+            const Icon = item.icon;
+            const isActive = activeTab === item.key;
+            return (
+              <button 
+                key={item.key} onClick={() => setActiveTab(item.key)}
+                className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-bold transition ${isActive ? 'bg-[#90EE90]/20 text-black' : 'text-gray-500 hover:bg-gray-50 hover:text-black'}`}
+              >
+                <Icon size={18} className={isActive ? 'text-green-700' : ''}/> {item.label}
+              </button>
+            );
+          })}
+        </div>
 
+        {/* Storage Quota */}
+        <div className="p-6 border-t border-gray-100 bg-gray-50 m-4 rounded-2xl">
+          <div className="flex justify-between items-center mb-2">
+            <span className="text-xs font-bold text-gray-600">Storage</span>
+            <span className="text-xs font-black text-black">{totalStorageMB.toFixed(1)} MB / 1 GB</span>
+          </div>
+          <Progress percent={storagePercent} showInfo={false} strokeColor="#65C765" trailColor="#e5e7eb" />
         </div>
       </div>
 
-      {/* File Details Modal */}
-      <Modal
-        open={!!selectedFile}
-        onCancel={() => setSelectedFile(null)}
-        footer={null}
-        centered
-        width={450}
-        closeIcon={<X size={17} />}
-        title={<span className="font-black text-black">Document Details</span>}
-      >
-        {selectedFile && (
-          <div className="pt-3">
-            {(() => {
-              const fileInfo = getFileInfo(selectedFile.type);
+      {/* ================= MAIN CONTENT ================= */}
+      <div className="flex-1 h-full overflow-y-auto custom-scrollbar p-6">
+        
+        {/* Header */}
+        <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4 mb-8">
+          <div>
+            <h1 className="text-3xl font-black text-black capitalize">{activeTab === 'my' ? 'My Documents' : activeTab}</h1>
+            <p className="text-gray-500 font-medium mt-1">Manage your files and folders securely.</p>
+          </div>
+          {activeTab !== 'trash' && (
+            <Button onClick={() => setIsUploadOpen(true)} className="h-10 rounded-xl bg-black text-[#90EE90] font-bold border-none px-6 hover:bg-gray-800">
+              <Upload size={16} className="mr-2"/> Upload File
+            </Button>
+          )}
+        </div>
+
+        {/* Toolbar */}
+        <div className="flex flex-wrap gap-4 justify-between items-center mb-6 bg-white p-3 rounded-2xl border border-gray-200 shadow-sm">
+          <Input 
+            placeholder="Search files..." 
+            prefix={<Search size={16} className="text-gray-400"/>}
+            value={searchText} onChange={e => setSearchText(e.target.value)}
+            className="w-full md:w-80 h-10 rounded-xl"
+          />
+          <div className="flex items-center gap-3">
+            <Select value={sortBy} onChange={setSortBy} className="w-36 h-10" options={[
+              {value: 'newest', label: 'Newest first'},
+              {value: 'oldest', label: 'Oldest first'},
+              {value: 'name_asc', label: 'Name (A-Z)'},
+              {value: 'name_desc', label: 'Name (Z-A)'},
+            ]}/>
+            <div className="flex bg-gray-100 p-1 rounded-xl">
+              <button onClick={() => setViewMode('grid')} className={`p-1.5 rounded-lg ${viewMode === 'grid' ? 'bg-white shadow-sm text-black' : 'text-gray-500'}`}><Grid size={18}/></button>
+              <button onClick={() => setViewMode('list')} className={`p-1.5 rounded-lg ${viewMode === 'list' ? 'bg-white shadow-sm text-black' : 'text-gray-500'}`}><List size={18}/></button>
+            </div>
+          </div>
+        </div>
+
+        {/* File Area */}
+        {files.length === 0 && !loading ? (
+          <div className="mt-20"><Empty description="No documents found" /></div>
+        ) : viewMode === 'grid' ? (
+          /* GRID VIEW */
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-4">
+            {files.map(file => {
+              const fileInfo = getFileInfo(file.type);
               const Icon = fileInfo.icon;
+              const isStarred = file.starredBy?.includes(user?._id);
               return (
-                <div className="flex items-center gap-3 rounded-xl bg-gray-50 p-4 border border-gray-100">
-                  <div className={`rounded-xl p-3 ${fileInfo.color}`}><Icon size={27} /></div>
-                  <div className="min-w-0">
-                    <h3 className="break-all text-sm font-bold text-black">{selectedFile.name}</h3>
-                    <p className="mt-1 text-xs text-gray-500">{fileInfo.label} · {selectedFile.size}</p>
+                <Card key={file._id} hoverable className="rounded-2xl border-gray-200 overflow-hidden group" bodyStyle={{ padding: 0 }} onClick={() => setSelectedFile(file)}>
+                  <div className={`h-32 flex items-center justify-center ${fileInfo.color.replace('text-','bg-').replace('50','100/50')}`}>
+                    <Icon size={40} className={fileInfo.color.split(' ')[1]} />
                   </div>
-                </div>
+                  <div className="p-4 relative">
+                    <h3 className="font-bold text-sm text-black truncate pr-6" title={file.name}>{file.name}</h3>
+                    <p className="text-xs text-gray-500 mt-1">{file.size} • {dayjs(file.createdAt).format('MMM DD')}</p>
+                    
+                    {/* Action buttons hover */}
+                    <div className="absolute top-4 right-4 opacity-0 group-hover:opacity-100 transition-opacity flex flex-col gap-1 bg-white/90 p-1 rounded-lg backdrop-blur">
+                      <button onClick={(e) => handleToggleStar(e, file._id)} className={`p-1.5 rounded-md hover:bg-gray-100 ${isStarred ? 'text-yellow-500' : 'text-gray-400'}`}><Star size={14} fill={isStarred ? "currentColor" : "none"}/></button>
+                      <button onClick={(e) => { e.stopPropagation(); setPreviewFile(file); }} className="p-1.5 rounded-md hover:bg-gray-100 text-gray-400"><Eye size={14}/></button>
+                    </div>
+                  </div>
+                </Card>
               );
-            })()}
+            })}
+          </div>
+        ) : (
+          /* LIST VIEW */
+          <Card bordered={false} className="rounded-2xl shadow-sm border border-gray-200" bodyStyle={{ padding: 0 }}>
+             <div className="hidden md:grid grid-cols-12 gap-4 bg-gray-50 px-6 py-3 text-xs font-bold text-gray-500 uppercase tracking-wider">
+                <div className="col-span-5">Name</div>
+                <div className="col-span-2">Owner</div>
+                <div className="col-span-2">Date</div>
+                <div className="col-span-1">Size</div>
+                <div className="col-span-2 text-right">Actions</div>
+             </div>
+             <div className="divide-y divide-gray-100">
+                {files.map(file => {
+                  const fileInfo = getFileInfo(file.type);
+                  const Icon = fileInfo.icon;
+                  const isStarred = file.starredBy?.includes(user?._id);
+                  return (
+                    <div key={file._id} onClick={() => setSelectedFile(file)} className="grid grid-cols-1 md:grid-cols-12 gap-4 items-center px-6 py-4 hover:bg-gray-50 cursor-pointer transition">
+                      <div className="col-span-5 flex items-center gap-3">
+                        <div className={`p-2 rounded-lg ${fileInfo.color}`}><Icon size={18}/></div>
+                        <span className="font-bold text-sm text-black truncate">{file.name}</span>
+                      </div>
+                      <div className="col-span-2 text-sm text-gray-600 font-medium">{file.uploader?.fullName}</div>
+                      <div className="col-span-2 text-sm text-gray-500">{dayjs(file.createdAt).format('MMM DD, YYYY')}</div>
+                      <div className="col-span-1 text-sm text-gray-500">{file.size}</div>
+                      <div className="col-span-2 flex justify-end gap-2" onClick={e => e.stopPropagation()}>
+                        <button onClick={(e) => handleToggleStar(e, file._id)} className={`p-2 rounded-lg hover:bg-gray-200 ${isStarred ? 'text-yellow-500' : 'text-gray-400'}`}><Star size={16} fill={isStarred ? "currentColor" : "none"}/></button>
+                        <button onClick={() => setPreviewFile(file)} className="p-2 rounded-lg hover:bg-gray-200 text-gray-500"><Eye size={16}/></button>
+                        {activeTab === 'trash' ? (
+                          <>
+                            <button onClick={(e) => handleTrash(e, file._id)} className="p-2 rounded-lg hover:bg-green-100 text-green-600"><RotateCcw size={16}/></button>
+                            <button onClick={(e) => handleDeletePermanent(e, file._id)} className="p-2 rounded-lg hover:bg-red-100 text-red-600"><Trash2 size={16}/></button>
+                          </>
+                        ) : (
+                          <button onClick={(e) => handleTrash(e, file._id)} className="p-2 rounded-lg hover:bg-red-100 text-red-600"><Trash2 size={16}/></button>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+             </div>
+          </Card>
+        )}
+      </div>
 
-            <div className="mt-5 space-y-4">
-              {[
-                ['Uploaded by', selectedFile.uploader],
-                ['Folder', selectedFile.folder],
-                ['Last modified', selectedFile.date],
-                ['Category', CATEGORIES.find((c) => c.key === selectedFile.scope)?.label],
-              ].map(([label, value]) => (
-                <div key={label} className="flex items-center justify-between gap-3 border-b border-gray-100 pb-3">
-                  <span className="text-xs font-semibold text-gray-500">{label}</span>
-                  <span className="text-right text-xs font-bold text-gray-800">{value}</span>
-                </div>
-              ))}
-            </div>
-
-            <div className="mt-5 flex gap-2">
-              <Button block onClick={() => handleDownload(selectedFile)} icon={<Download size={15} />} className="h-10 rounded-xl border-gray-200 font-bold">
-                Download
-              </Button>
-              <Button block onClick={() => setSelectedFile(null)} className="h-10 rounded-xl border-none bg-black font-bold text-[#90EE90] hover:!bg-gray-800 hover:!text-[#90EE90]">
-                Close
-              </Button>
-            </div>
+      {/* ================= MODAL PREVIEW FILE ================= */}
+      <Modal open={!!previewFile} onCancel={() => setPreviewFile(null)} footer={null} width={800} centered title={<span className="font-black text-black">{previewFile?.name}</span>}>
+        {previewFile?.type === 'img' ? (
+          <img src={`http://localhost:5000${previewFile.url}`} alt="preview" className="w-full rounded-xl" />
+        ) : previewFile?.type === 'pdf' ? (
+          <iframe src={`http://localhost:5000${previewFile.url}`} className="w-full h-[60vh] rounded-xl border border-gray-200" title="pdf-preview" />
+        ) : (
+          <div className="py-20 text-center text-gray-500">
+            <FileText size={48} className="mx-auto text-gray-300 mb-4" />
+            <p className="font-bold text-lg">Preview not available</p>
+            <p className="text-sm mt-1">Please download the file to view it on your device.</p>
+            <Button onClick={() => window.open(`http://localhost:5000${previewFile.url}`, '_blank')} className="mt-6 bg-black text-white rounded-xl">Download Now</Button>
           </div>
         )}
       </Modal>
+
+      {/* ================= MODAL DETAILS FILE ================= */}
+      <Modal open={!!selectedFile} onCancel={() => setSelectedFile(null)} footer={null} width={500} centered title={<span className="font-black text-black">File Details</span>}>
+        {selectedFile && (
+          <div className="pt-2">
+             <div className="flex items-center gap-3 bg-gray-50 p-4 rounded-xl border border-gray-100 mb-6">
+                <div className={`p-3 rounded-xl ${getFileInfo(selectedFile.type).color}`}><FileText size={24}/></div>
+                <div className="min-w-0">
+                  <h3 className="font-bold text-black truncate">{selectedFile.name}</h3>
+                  <p className="text-xs text-gray-500">{selectedFile.size} • v{selectedFile.versions?.length || 1}.0</p>
+                </div>
+             </div>
+             
+             <div className="space-y-3 text-sm">
+                <div className="flex justify-between border-b border-gray-100 pb-2"><span className="text-gray-500 font-semibold">Uploaded by</span><span className="font-bold text-black">{selectedFile.uploader?.fullName || 'You'}</span></div>
+                <div className="flex justify-between border-b border-gray-100 pb-2"><span className="text-gray-500 font-semibold">Date</span><span className="font-bold text-black">{dayjs(selectedFile.createdAt).format('DD/MM/YYYY HH:mm')}</span></div>
+                <div className="flex justify-between border-b border-gray-100 pb-2"><span className="text-gray-500 font-semibold">Folder</span><span className="font-bold text-black">{selectedFile.folder}</span></div>
+             </div>
+
+             {/* Version History */}
+             {selectedFile.versions?.length > 1 && (
+                <div className="mt-4 pt-4 border-t border-gray-100">
+                  <p className="text-xs font-bold text-gray-500 uppercase mb-2 flex items-center gap-1"><History size={14}/> Version History</p>
+                  <div className="max-h-24 overflow-y-auto space-y-2">
+                    {selectedFile.versions.map((v, i) => (
+                      <div key={i} className="flex justify-between text-xs bg-gray-50 p-2 rounded-lg">
+                        <span className="font-bold">Version {v.version}.0</span>
+                        <span className="text-gray-500">{dayjs(v.updatedAt).format('DD/MM/YYYY')}</span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+             )}
+
+             <div className="flex gap-2 mt-8">
+               <Button block onClick={() => window.open(`http://localhost:5000${selectedFile.url}`, '_blank')} icon={<Download size={16}/>} className="h-10 rounded-xl font-bold border-gray-300">Download</Button>
+               <Button block onClick={() => { setRenameValue(selectedFile.name); setIsRenameOpen(true); }} icon={<Edit size={16}/>} className="h-10 rounded-xl font-bold border-gray-300">Rename</Button>
+             </div>
+          </div>
+        )}
+      </Modal>
+
+      {/* MODAL RENAME */}
+      <Modal open={isRenameOpen} onCancel={() => setIsRenameOpen(false)} onOk={handleRename} title="Rename File" okText="Save" okButtonProps={{className:'bg-black text-[#90EE90]'}}>
+        <Input value={renameValue} onChange={e => setRenameValue(e.target.value)} className="mt-4 h-10 rounded-xl"/>
+      </Modal>
+
+      {/* ================= MODAL UPLOAD ================= */}
+      <Modal open={isUploadOpen} onCancel={() => setIsUploadOpen(false)} footer={null} title={<span className="font-black text-black">Upload New Document</span>}>
+        <Form form={uploadForm} layout="vertical" onFinish={handleUpload} className="mt-4">
+          <Form.Item label={<span className="font-bold">Select File</span>} required>
+            <AntUpload.Dragger multiple={false} beforeUpload={() => false} fileList={fileList} onChange={({fileList}) => setFileList(fileList)} className="bg-gray-50 rounded-xl">
+  <p className="ant-upload-drag-icon"><CloudUpload size={32} className="text-gray-400 mx-auto"/></p>
+  <p className="font-semibold text-gray-600 mt-2">Click or drag file here</p>
+</AntUpload.Dragger>
+          </Form.Item>
+          <Form.Item name="folder" label={<span className="font-bold">Folder Name (Optional)</span>} initialValue="General">
+            <Input placeholder="e.g. Project Documents" className="h-10 rounded-xl" />
+          </Form.Item>
+          <div className="flex justify-end gap-3 mt-6">
+            <Button onClick={() => setIsUploadOpen(false)} className="h-10 rounded-xl font-bold">Cancel</Button>
+            <Button htmlType="submit" className="h-10 rounded-xl bg-black text-[#90EE90] font-bold border-none px-6">Upload</Button>
+          </div>
+        </Form>
+      </Modal>
+
     </div>
   );
 }

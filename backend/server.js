@@ -8,6 +8,7 @@ const path = require('path'); // Thêm thư viện path để xử lý đường
 const adminRoutes = require('./routes/adminRoutes');
 const { router: authRoutes } = require('./routes/authRoutes');
 const announcementRoutes = require('./routes/announcementRoutes');
+const documentRoutes = require('./routes/documentRoutes');
 const app = express();
 
 // ================= MIDDLEWARE =================
@@ -44,6 +45,7 @@ app.use('/api/admin', adminRoutes);
 // Sử dụng Routes Xác thực (Auth)
 app.use('/api/auth', authRoutes);
 app.use('/api/announcements', announcementRoutes);
+app.use('/api/documents', documentRoutes);
 // ================= XỬ LÝ LỖI TOÀN CỤC =================
 // Nếu gọi sai đường dẫn API
 app.use((req, res, next) => {
