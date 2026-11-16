@@ -81,7 +81,10 @@ const userSchema = new mongoose.Schema(
       type: Date,
       default: null,
     },
-    // Các trường bổ sung cho chức năng Login của Quỳnh
+    
+    // ==========================================
+    // CÁC TRƯỜNG XỬ LÝ ĐĂNG NHẬP (LOGIN)
+    // ==========================================
     loginAttempts: { 
       type: Number, 
       default: 0 
