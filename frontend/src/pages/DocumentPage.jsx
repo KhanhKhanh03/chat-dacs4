@@ -65,9 +65,36 @@ export default function DocumentPage() {
   useEffect(() => { fetchFiles(); }, [activeTab, searchText, sortBy]);
 
   // Upload
+    // Hàm kiểm tra trùng tên trước khi up
   const handleUpload = async (values) => {
     if (fileList.length === 0) return messageApi.warning('Please select a file to upload');
     
+    const currentFileName = fileList[0].name;
+    const targetFolder = values.folder || 'General';
+    
+    // Kiểm tra xem file này đã tồn tại trong state hiện tại chưa
+    const isExisted = files.some(f => f.name === currentFileName && (f.folder || 'General') === targetFolder);
+
+    if (isExisted) {
+      // Nếu trùng, hiện Popup xác nhận
+      Modal.confirm({
+        title: 'File Already Exists',
+        content: `File "${currentFileName}" đã tồn tại trong thư mục "${targetFolder}". Bạn có muốn tạo phiên bản mới (Version mới) cho file này không? (Bản cũ vẫn được lưu lại).`,
+        okText: 'Yes, create new version',
+        cancelText: 'Cancel',
+        okButtonProps: { className: 'bg-black text-[#90EE90]' },
+        onOk: async () => {
+          await processUpload(values);
+        }
+      });
+    } else {
+      // Nếu không trùng, up luôn
+      await processUpload(values);
+    }
+  };
+
+  // Hàm thực hiện gọi API Upload (tách từ hàm cũ ra)
+  const processUpload = async (values) => {
     const formData = new FormData();
     formData.append('file', fileList[0].originFileObj);
     formData.append('scope', activeTab === 'starred' || activeTab === 'trash' ? 'my' : activeTab);
@@ -124,7 +151,27 @@ export default function DocumentPage() {
       fetchFiles();
     } catch (error) {}
   };
-
+    // Hàm ép trình duyệt tải file xuống thay vì mở tab
+  const handleDownload = async (url, fileName) => {
+    try {
+      messageApi.open({ key: 'download', type: 'loading', content: 'Downloading...' });
+      const response = await fetch(`http://localhost:5000${url}`);
+      const blob = await response.blob();
+      const downloadUrl = window.URL.createObjectURL(blob);
+      
+      const a = document.createElement('a');
+      a.href = downloadUrl;
+      a.download = fileName; // Ép tên file khi tải về
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      window.URL.revokeObjectURL(downloadUrl);
+      
+      messageApi.success({ content: 'Download started!', key: 'download' });
+    } catch (error) {
+      messageApi.error({ content: 'Download failed', key: 'download' });
+    }
+  };
   // Tính dung lượng Storage (Giả lập tính từ mảng files hiện tại)
   const totalStorageMB = files.reduce((acc, file) => acc + parseFloat(file.size), 0);
   const storageQuotaMB = 1000; // 1GB limit
@@ -217,11 +264,6 @@ export default function DocumentPage() {
               <h2 className="text-sm font-black text-gray-500 uppercase tracking-wider flex items-center gap-2">
                 <Folder size={16}/> Folders
               </h2>
-              {selectedFolder && (
-                <button onClick={() => setSelectedFolder(null)} className="text-xs font-bold text-green-700 hover:underline">
-                  Clear Filter
-                </button>
-              )}
             </div>
             
             <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-4">
@@ -393,11 +435,26 @@ export default function DocumentPage() {
              {selectedFile.versions?.length > 1 && (
                 <div className="mt-4 pt-4 border-t border-gray-100">
                   <p className="text-xs font-bold text-gray-500 uppercase mb-2 flex items-center gap-1"><History size={14}/> Version History</p>
-                  <div className="max-h-24 overflow-y-auto space-y-2">
+                                    <div className="max-h-32 overflow-y-auto space-y-2 pr-1 custom-scrollbar">
                     {selectedFile.versions.map((v, i) => (
-                      <div key={i} className="flex justify-between text-xs bg-gray-50 p-2 rounded-lg">
-                        <span className="font-bold">Version {v.version}.0</span>
-                        <span className="text-gray-500">{dayjs(v.updatedAt).format('DD/MM/YYYY')}</span>
+                      <div 
+                        key={i} 
+                        onClick={() => handleDownload(v.url, `v${v.version}_${selectedFile.name}`)}
+                        className="flex justify-between items-center text-xs bg-gray-50 p-2 rounded-lg hover:bg-gray-200 cursor-pointer transition group"
+                        title="Click to download this version"
+                      >
+                        <div className="flex items-center gap-2">
+                          <span className="font-bold text-gray-800">Version {v.version}.0</span>
+                          {/* Đánh dấu bản mới nhất */}
+                          {i === selectedFile.versions.length - 1 && (
+                            <span className="bg-[#90EE90]/40 text-green-800 text-[9px] font-bold px-1.5 py-0.5 rounded">Latest</span>
+                          )}
+                        </div>
+                        
+                        <div className="flex items-center gap-2 text-gray-500">
+                          <span>{dayjs(v.updatedAt).format('DD/MM/YYYY')}</span>
+                          <Download size={14} className="text-blue-500 opacity-0 group-hover:opacity-100 transition-opacity"/>
+                        </div>
                       </div>
                     ))}
                   </div>
@@ -405,7 +462,7 @@ export default function DocumentPage() {
              )}
 
              <div className="flex gap-2 mt-8">
-               <Button block onClick={() => window.open(`http://localhost:5000${selectedFile.url}`, '_blank')} icon={<Download size={16}/>} className="h-10 rounded-xl font-bold border-gray-300">Download</Button>
+               <Button block onClick={() => handleDownload(selectedFile.url, selectedFile.name)} icon={<Download size={16}/>} className="h-10 rounded-xl font-bold border-gray-300">Download</Button>
                <Button block onClick={() => { setRenameValue(selectedFile.name); setIsRenameOpen(true); }} icon={<Edit size={16}/>} className="h-10 rounded-xl font-bold border-gray-300">Rename</Button>
              </div>
           </div>
