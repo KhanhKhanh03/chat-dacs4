@@ -37,7 +37,7 @@ export default function DocumentPage() {
   const [isUploadOpen, setIsUploadOpen] = useState(false);
   const [fileList, setFileList] = useState([]);
   const [uploadForm] = Form.useForm();
-  
+  const [selectedFolder, setSelectedFolder] = useState(null);
   const [isRenameOpen, setIsRenameOpen] = useState(false);
   const [renameValue, setRenameValue] = useState('');
 
@@ -210,86 +210,157 @@ export default function DocumentPage() {
             </div>
           </div>
         </div>
+                {/* ================= FOLDERS SECTION ================= */}
+        {files.length > 0 && (
+          <div className="mb-8">
+            <div className="flex justify-between items-center mb-4">
+              <h2 className="text-sm font-black text-gray-500 uppercase tracking-wider flex items-center gap-2">
+                <Folder size={16}/> Folders
+              </h2>
+              {selectedFolder && (
+                <button onClick={() => setSelectedFolder(null)} className="text-xs font-bold text-green-700 hover:underline">
+                  Clear Filter
+                </button>
+              )}
+            </div>
+            
+            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-4">
+              {/* Box "All Files" */}
+              <div 
+                onClick={() => setSelectedFolder(null)}
+                className={`cursor-pointer rounded-2xl p-4 flex items-center gap-3 transition-all border-2 ${selectedFolder === null ? 'border-black bg-gray-50' : 'border-gray-200 bg-white hover:border-gray-300'}`}
+              >
+                <div className={`p-2 rounded-xl ${selectedFolder === null ? 'bg-black text-white' : 'bg-gray-100 text-gray-500'}`}>
+                  <FolderOpen size={20}/>
+                </div>
+                <div>
+                  <h3 className="font-bold text-black text-sm">All Files</h3>
+                  <p className="text-xs text-gray-500">{files.length} files</p>
+                </div>
+              </div>
 
-        {/* File Area */}
-        {files.length === 0 && !loading ? (
-          <div className="mt-20"><Empty description="No documents found" /></div>
-        ) : viewMode === 'grid' ? (
-          /* GRID VIEW */
-          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-4">
-            {files.map(file => {
-              const fileInfo = getFileInfo(file.type);
-              const Icon = fileInfo.icon;
-              const isStarred = file.starredBy?.includes(user?._id);
-              return (
-                <Card key={file._id} hoverable className="rounded-2xl border-gray-200 overflow-hidden group" bodyStyle={{ padding: 0 }} onClick={() => setSelectedFile(file)}>
-                  <div className={`h-32 flex items-center justify-center ${fileInfo.color.replace('text-','bg-').replace('50','100/50')}`}>
-                    <Icon size={40} className={fileInfo.color.split(' ')[1]} />
-                  </div>
-                  <div className="p-4 relative">
-                    <h3 className="font-bold text-sm text-black truncate pr-6" title={file.name}>{file.name}</h3>
-                    <p className="text-xs text-gray-500 mt-1">{file.size} • {dayjs(file.createdAt).format('MMM DD')}</p>
-                    
-                    {/* Action buttons hover */}
-                    <div className="absolute top-4 right-4 opacity-0 group-hover:opacity-100 transition-opacity flex flex-col gap-1 bg-white/90 p-1 rounded-lg backdrop-blur">
-                      <button onClick={(e) => handleToggleStar(e, file._id)} className={`p-1.5 rounded-md hover:bg-gray-100 ${isStarred ? 'text-yellow-500' : 'text-gray-400'}`}><Star size={14} fill={isStarred ? "currentColor" : "none"}/></button>
-                      <button onClick={(e) => { e.stopPropagation(); setPreviewFile(file); }} className="p-1.5 rounded-md hover:bg-gray-100 text-gray-400"><Eye size={14}/></button>
+              {/* Render các Folder động */}
+              {Array.from(new Set(files.map(f => f.folder || 'General'))).map(folderName => {
+                const folderFiles = files.filter(f => (f.folder || 'General') === folderName);
+                const isSelected = selectedFolder === folderName;
+                return (
+                  <div 
+                    key={folderName}
+                    onClick={() => setSelectedFolder(folderName)}
+                    className={`cursor-pointer rounded-2xl p-4 flex items-center gap-3 transition-all border-2 ${isSelected ? 'border-black bg-gray-50' : 'border-gray-200 bg-white hover:border-gray-300'}`}
+                  >
+                    <div className={`p-2 rounded-xl ${isSelected ? 'bg-black text-white' : 'bg-gray-100 text-gray-500'}`}>
+                      <Folder size={20}/>
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <h3 className="font-bold text-black text-sm truncate">{folderName}</h3>
+                      <p className="text-xs text-gray-500">{folderFiles.length} files</p>
                     </div>
                   </div>
-                </Card>
-              );
-            })}
+                );
+              })}
+            </div>
           </div>
-        ) : (
-          /* LIST VIEW */
-          <Card bordered={false} className="rounded-2xl shadow-sm border border-gray-200" bodyStyle={{ padding: 0 }}>
-             <div className="hidden md:grid grid-cols-12 gap-4 bg-gray-50 px-6 py-3 text-xs font-bold text-gray-500 uppercase tracking-wider">
-                <div className="col-span-5">Name</div>
-                <div className="col-span-2">Owner</div>
-                <div className="col-span-2">Date</div>
-                <div className="col-span-1">Size</div>
-                <div className="col-span-2 text-right">Actions</div>
-             </div>
-             <div className="divide-y divide-gray-100">
-                {files.map(file => {
+        )}
+                {/* File Area */}
+        {(() => {
+          // Lọc file theo thư mục đang được chọn
+          const displayedFiles = selectedFolder 
+            ? files.filter(f => (f.folder || 'General') === selectedFolder) 
+            : files;
+
+          // Nếu không có file nào
+          if (displayedFiles.length === 0 && !loading) {
+            return (
+              <div className="mt-20">
+                <Empty description={selectedFolder ? `No documents in "${selectedFolder}" folder` : "No documents found"} />
+              </div>
+            );
+          }
+
+          // Chế độ xem dạng LƯỚI
+          if (viewMode === 'grid') {
+            return (
+              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-4">
+                {displayedFiles.map(file => {
                   const fileInfo = getFileInfo(file.type);
                   const Icon = fileInfo.icon;
                   const isStarred = file.starredBy?.includes(user?._id);
                   return (
-                    <div key={file._id} onClick={() => setSelectedFile(file)} className="grid grid-cols-1 md:grid-cols-12 gap-4 items-center px-6 py-4 hover:bg-gray-50 cursor-pointer transition">
-                      <div className="col-span-5 flex items-center gap-3">
-                        <div className={`p-2 rounded-lg ${fileInfo.color}`}><Icon size={18}/></div>
-                        <span className="font-bold text-sm text-black truncate">{file.name}</span>
+                    <Card key={file._id} hoverable className="rounded-2xl border-gray-200 overflow-hidden group" bodyStyle={{ padding: 0 }} onClick={() => setSelectedFile(file)}>
+                      <div className={`h-32 flex items-center justify-center ${fileInfo.color.replace('text-','bg-').replace('50','100/50')}`}>
+                        <Icon size={40} className={fileInfo.color.split(' ')[1]} />
                       </div>
-                      <div className="col-span-2 text-sm text-gray-600 font-medium">{file.uploader?.fullName}</div>
-                      <div className="col-span-2 text-sm text-gray-500">{dayjs(file.createdAt).format('MMM DD, YYYY')}</div>
-                      <div className="col-span-1 text-sm text-gray-500">{file.size}</div>
-                      <div className="col-span-2 flex justify-end gap-2" onClick={e => e.stopPropagation()}>
-                        <button onClick={(e) => handleToggleStar(e, file._id)} className={`p-2 rounded-lg hover:bg-gray-200 ${isStarred ? 'text-yellow-500' : 'text-gray-400'}`}><Star size={16} fill={isStarred ? "currentColor" : "none"}/></button>
-                        <button onClick={() => setPreviewFile(file)} className="p-2 rounded-lg hover:bg-gray-200 text-gray-500"><Eye size={16}/></button>
-                        {activeTab === 'trash' ? (
-                          <>
-                            <button onClick={(e) => handleTrash(e, file._id)} className="p-2 rounded-lg hover:bg-green-100 text-green-600"><RotateCcw size={16}/></button>
-                            <button onClick={(e) => handleDeletePermanent(e, file._id)} className="p-2 rounded-lg hover:bg-red-100 text-red-600"><Trash2 size={16}/></button>
-                          </>
-                        ) : (
-                          <button onClick={(e) => handleTrash(e, file._id)} className="p-2 rounded-lg hover:bg-red-100 text-red-600"><Trash2 size={16}/></button>
-                        )}
+                      <div className="p-4 relative">
+                        <h3 className="font-bold text-sm text-black truncate pr-6" title={file.name}>{file.name}</h3>
+                        <p className="text-xs text-gray-500 mt-1">{file.size} • {dayjs(file.createdAt).format('MMM DD')}</p>
+                        
+                        {/* Action buttons hover */}
+                        <div className="absolute top-4 right-4 opacity-0 group-hover:opacity-100 transition-opacity flex flex-col gap-1 bg-white/90 p-1 rounded-lg backdrop-blur">
+                          <button onClick={(e) => handleToggleStar(e, file._id)} className={`p-1.5 rounded-md hover:bg-gray-100 ${isStarred ? 'text-yellow-500' : 'text-gray-400'}`}><Star size={14} fill={isStarred ? "currentColor" : "none"}/></button>
+                          <button onClick={(e) => { e.stopPropagation(); setPreviewFile(file); }} className="p-1.5 rounded-md hover:bg-gray-100 text-gray-400"><Eye size={14}/></button>
+                        </div>
                       </div>
-                    </div>
+                    </Card>
                   );
                 })}
-             </div>
-          </Card>
-        )}
+              </div>
+            );
+          }
+
+          // Chế độ xem dạng DANH SÁCH
+          return (
+            <Card bordered={false} className="rounded-2xl shadow-sm border border-gray-200" bodyStyle={{ padding: 0 }}>
+              <div className="hidden md:grid grid-cols-12 gap-4 bg-gray-50 px-6 py-3 text-xs font-bold text-gray-500 uppercase tracking-wider">
+                  <div className="col-span-5">Name</div>
+                  <div className="col-span-2">Owner</div>
+                  <div className="col-span-2">Date</div>
+                  <div className="col-span-1">Size</div>
+                  <div className="col-span-2 text-right">Actions</div>
+              </div>
+              <div className="divide-y divide-gray-100">
+                  {displayedFiles.map(file => {
+                    const fileInfo = getFileInfo(file.type);
+                    const Icon = fileInfo.icon;
+                    const isStarred = file.starredBy?.includes(user?._id);
+                    return (
+                      <div key={file._id} onClick={() => setSelectedFile(file)} className="grid grid-cols-1 md:grid-cols-12 gap-4 items-center px-6 py-4 hover:bg-gray-50 cursor-pointer transition">
+                        <div className="col-span-5 flex items-center gap-3">
+                          <div className={`p-2 rounded-lg ${fileInfo.color}`}><Icon size={18}/></div>
+                          <span className="font-bold text-sm text-black truncate">{file.name}</span>
+                        </div>
+                        <div className="col-span-2 text-sm text-gray-600 font-medium">{file.uploader?.fullName}</div>
+                        <div className="col-span-2 text-sm text-gray-500">{dayjs(file.createdAt).format('MMM DD, YYYY')}</div>
+                        <div className="col-span-1 text-sm text-gray-500">{file.size}</div>
+                        <div className="col-span-2 flex justify-end gap-2" onClick={e => e.stopPropagation()}>
+                          <button onClick={(e) => handleToggleStar(e, file._id)} className={`p-2 rounded-lg hover:bg-gray-200 ${isStarred ? 'text-yellow-500' : 'text-gray-400'}`}><Star size={16} fill={isStarred ? "currentColor" : "none"}/></button>
+                          <button onClick={() => setPreviewFile(file)} className="p-2 rounded-lg hover:bg-gray-200 text-gray-500"><Eye size={16}/></button>
+                          {activeTab === 'trash' ? (
+                            <>
+                              <button onClick={(e) => handleTrash(e, file._id)} className="p-2 rounded-lg hover:bg-green-100 text-green-600"><RotateCcw size={16}/></button>
+                              <button onClick={(e) => handleDeletePermanent(e, file._id)} className="p-2 rounded-lg hover:bg-red-100 text-red-600"><Trash2 size={16}/></button>
+                            </>
+                          ) : (
+                            <button onClick={(e) => handleTrash(e, file._id)} className="p-2 rounded-lg hover:bg-red-100 text-red-600"><Trash2 size={16}/></button>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+              </div>
+            </Card>
+          );
+        })()}
       </div>
 
       {/* ================= MODAL PREVIEW FILE ================= */}
-      <Modal open={!!previewFile} onCancel={() => setPreviewFile(null)} footer={null} width={800} centered title={<span className="font-black text-black">{previewFile?.name}</span>}>
-        {previewFile?.type === 'img' ? (
-          <img src={`http://localhost:5000${previewFile.url}`} alt="preview" className="w-full rounded-xl" />
-        ) : previewFile?.type === 'pdf' ? (
-          <iframe src={`http://localhost:5000${previewFile.url}`} className="w-full h-[60vh] rounded-xl border border-gray-200" title="pdf-preview" />
+      <Modal open={!!previewFile} onCancel={() => setPreviewFile(null)} footer={null} width="90%" style={{ top: 20 }} centered title={<span className="font-black text-black">{previewFile?.name}</span>}>
+  {previewFile?.type === 'img' ? (
+    <div className="flex justify-center bg-gray-900 rounded-xl overflow-hidden">
+      <img src={`http://localhost:5000${previewFile.url}`} alt="preview" className="max-h-[80vh] object-contain" />
+    </div>
+  ) : previewFile?.type === 'pdf' ? (
+    <iframe src={`http://localhost:5000${previewFile.url}`} className="w-full h-[80vh] rounded-xl border border-gray-200" title="pdf-preview" />
         ) : (
           <div className="py-20 text-center text-gray-500">
             <FileText size={48} className="mx-auto text-gray-300 mb-4" />
