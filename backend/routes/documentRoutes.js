@@ -3,8 +3,7 @@ const multer = require('multer');
 const path = require('path');
 const router = express.Router();
 const { verifyToken } = require('./authRoutes');
-const { uploadDocument, getDocuments, toggleStar, renameDocument, toggleTrash, permanentDelete } = require('../controllers/documentController');
-
+const { uploadDocument, getDocuments, toggleStar, renameDocument, toggleTrash, permanentDelete, shareDocument } = require('../controllers/documentController'); 
 // Setup Multer
 const storage = multer.diskStorage({
   destination: (req, file, cb) => cb(null, 'uploads/'),
@@ -22,6 +21,7 @@ router.post('/upload', verifyToken, upload.single('file'), uploadDocument);
 router.put('/:id/star', verifyToken, toggleStar);
 router.put('/:id/rename', verifyToken, renameDocument);
 router.put('/:id/trash', verifyToken, toggleTrash);
+router.put('/:id/share', verifyToken, shareDocument);
 router.delete('/:id', verifyToken, permanentDelete);
 
 module.exports = router;

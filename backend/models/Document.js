@@ -11,11 +11,14 @@ const documentSchema = new mongoose.Schema({
   folder: { type: String, default: 'General' },
   isDeleted: { type: Boolean, default: false },
   starredBy: [{ type: mongoose.Schema.Types.ObjectId, ref: 'User' }],
+    // Thêm vào trong documentSchema (dưới dòng uploader)
+  sharedWith: [{ type: mongoose.Schema.Types.ObjectId, ref: 'User' }],
   versions: [{
     version: Number,
     url: String,
     updatedAt: { type: Date, default: Date.now }
   }]
+  
 }, { timestamps: true });
 
 module.exports = mongoose.model('Document', documentSchema);

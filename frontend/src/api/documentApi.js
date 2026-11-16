@@ -9,4 +9,5 @@ export const documentApi = {
   rename: (id, name) => axiosClient.put(`/documents/${id}/rename`, { name }),
   toggleTrash: (id) => axiosClient.put(`/documents/${id}/trash`),
   deletePermanent: (id) => axiosClient.delete(`/documents/${id}`),
+    shareDocument: (id, userIds) => axiosClient.put(`/documents/${id}/share`, { userIds }),
 };

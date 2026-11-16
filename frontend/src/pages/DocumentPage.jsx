@@ -3,12 +3,12 @@ import { Card, Button, Input, Tag, Modal, Empty, message, Progress, Select, Drop
 import {
   Folder, FileText, FileImage, FileSpreadsheet, File, Upload, Search,
   MoreVertical, Download, Eye, Users, FolderOpen, Plus, Share2,
-  LockKeyhole, X, CloudUpload, Trash2, Star, Edit, Grid, List, RotateCcw, History
+  LockKeyhole, X, CloudUpload, Trash2, Star, Edit, Grid, List, RotateCcw, History,UserPlus 
 } from 'lucide-react';
 import dayjs from 'dayjs';
 import { documentApi } from '../api/documentApi';
 import { useAuth } from '../contexts/AuthContext';
-
+import axiosClient from '../api/axiosClient';
 const getFileInfo = (type) => {
   const config = {
     pdf: { icon: FileText, color: 'bg-red-50 text-red-500', label: 'PDF' },
@@ -40,7 +40,9 @@ export default function DocumentPage() {
   const [selectedFolder, setSelectedFolder] = useState(null);
   const [isRenameOpen, setIsRenameOpen] = useState(false);
   const [renameValue, setRenameValue] = useState('');
-
+    const [isShareOpen, setIsShareOpen] = useState(false);
+  const [selectedUsers, setSelectedUsers] = useState([]);
+  const [usersList, setUsersList] = useState([]);
   const fileInputRef = useRef(null);
   const [messageApi, contextHolder] = message.useMessage();
 
@@ -63,7 +65,22 @@ export default function DocumentPage() {
   };
 
   useEffect(() => { fetchFiles(); }, [activeTab, searchText, sortBy]);
-
+    
+  // Hàm mở Modal Share và lấy danh sách nhân viên thật
+  const openShareModal = async () => {
+    setIsShareOpen(true);
+    try {
+      // Gọi API thật lấy danh sách nhân viên từ Backend
+      const res = await axiosClient.get('/admin/users');
+      
+      // Lọc bỏ tài khoản đang đăng nhập ra khỏi danh sách (không tự share cho chính mình)
+      const filteredUsers = res.data.filter(u => u._id !== user?._id);
+      setUsersList(filteredUsers);
+      
+    } catch (error) {
+      messageApi.error('Failed to load employees list');
+    }
+  };
   // Upload
     // Hàm kiểm tra trùng tên trước khi up
   const handleUpload = async (values) => {
@@ -150,6 +167,23 @@ export default function DocumentPage() {
       setSelectedFile(null);
       fetchFiles();
     } catch (error) {}
+  };
+    // Hàm xử lý khi bấm nút "Share Now" trên Modal
+  const handleShare = async () => {
+    if (selectedUsers.length === 0) {
+      return messageApi.warning('Please select at least one person');
+    }
+    
+    try {
+      // Gọi API gửi danh sách ID người dùng được chọn lên Backend
+      await documentApi.shareDocument(selectedFile._id, selectedUsers);
+      
+      messageApi.success('Document shared successfully!');
+      setIsShareOpen(false); // Đóng modal
+      setSelectedUsers([]);  // Reset lại danh sách đã chọn
+    } catch (error) {
+      messageApi.error('Share failed');
+    }
   };
     // Hàm ép trình duyệt tải file xuống thay vì mở tab
   const handleDownload = async (url, fileName) => {
@@ -461,14 +495,46 @@ export default function DocumentPage() {
                 </div>
              )}
 
-             <div className="flex gap-2 mt-8">
+                          <div className="flex gap-2 mt-8">
                <Button block onClick={() => handleDownload(selectedFile.url, selectedFile.name)} icon={<Download size={16}/>} className="h-10 rounded-xl font-bold border-gray-300">Download</Button>
                <Button block onClick={() => { setRenameValue(selectedFile.name); setIsRenameOpen(true); }} icon={<Edit size={16}/>} className="h-10 rounded-xl font-bold border-gray-300">Rename</Button>
+               
+               {/* THÊM NÚT SHARE Ở ĐÂY */}
+               <Button block onClick={openShareModal} icon={<UserPlus size={16}/>} className="h-10 rounded-xl font-bold border-gray-300 bg-[#90EE90]/20 hover:bg-[#90EE90]/40 text-green-800">Share</Button>
              </div>
           </div>
         )}
       </Modal>
-
+              {/* ================= MODAL SHARE VỚI USER ================= */}
+      <Modal 
+        open={isShareOpen} 
+        onCancel={() => setIsShareOpen(false)} 
+        onOk={handleShare}
+        title={<span className="font-black text-black">Share Document</span>}
+        okText="Share Now"
+        okButtonProps={{ className: 'bg-black text-[#90EE90] font-bold border-none' }}
+      >
+        <div className="mt-4 space-y-4">
+          <div className="bg-blue-50 text-blue-700 p-3 rounded-xl text-sm font-medium flex items-start gap-2">
+            <Users size={18} className="shrink-0 mt-0.5" />
+            <p>Select colleagues to share this document with. They will see it in their "Shared Documents" tab.</p>
+          </div>
+          
+          <div>
+            <label className="text-xs font-bold text-gray-600 mb-2 block">Select Colleagues</label>
+            <Select
+              mode="multiple"
+              placeholder="Search colleagues by name..."
+              className="w-full"
+              size="large"
+              value={selectedUsers}
+              onChange={setSelectedUsers}
+              optionFilterProp="label"
+              options={usersList.map(u => ({ value: u._id, label: `${u.fullName} (${u.department?.name || 'N/A'})` }))}
+            />
+          </div>
+        </div>
+      </Modal>
       {/* MODAL RENAME */}
       <Modal open={isRenameOpen} onCancel={() => setIsRenameOpen(false)} onOk={handleRename} title="Rename File" okText="Save" okButtonProps={{className:'bg-black text-[#90EE90]'}}>
         <Input value={renameValue} onChange={e => setRenameValue(e.target.value)} className="mt-4 h-10 rounded-xl"/>

@@ -69,7 +69,10 @@ const getDocuments = async (req, res) => {
       query.uploader = req.user.id;
       query.scope = 'my';
     } else if (scope === 'shared') {
-      query.scope = 'shared';
+      query.$or = [
+        { scope: 'shared' }, 
+        { sharedWith: req.user.id }
+      ];
     } else if (scope === 'department') {
       if (req.user.role === 'admin') {
         query.scope = 'department';
@@ -154,5 +157,18 @@ const permanentDelete = async (req, res) => {
     res.status(500).json({ message: 'Error', error: error.message });
   }
 };
-
-module.exports = { uploadDocument, getDocuments, toggleStar, renameDocument, toggleTrash, permanentDelete };
+// Chia sẻ file cho User
+const shareDocument = async (req, res) => {
+  try {
+    const { userIds } = req.body; // Mảng ID người dùng được chọn
+    const doc = await Document.findByIdAndUpdate(
+      req.params.id,
+      { $addToSet: { sharedWith: { $each: userIds } } }, // $addToSet giúp tránh bị trùng ID
+      { new: true }
+    );
+    res.status(200).json({ message: 'Shared successfully', doc });
+  } catch (error) {
+    res.status(500).json({ message: 'Error sharing', error: error.message });
+  }
+};
+module.exports = { uploadDocument, getDocuments, toggleStar, renameDocument, toggleTrash, permanentDelete, shareDocument };
