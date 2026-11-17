@@ -8,6 +8,8 @@ const path = require('path');
 const adminRoutes = require('./routes/adminRoutes');
 const authRoutes = require('./routes/authRoutes');
 const taskRoutes = require('./routes/taskRoutes');
+const announcementRoutes = require('./routes/announcementRoutes');
+const documentRoutes = require('./routes/documentRoutes');
 
 const app = express();
 
@@ -47,6 +49,12 @@ app.use('/api/auth', authRoutes);
 
 // Sử dụng Routes Công việc (Tasks)
 app.use('/api/tasks', taskRoutes);
+
+// Sử dụng Routes Thông báo (Announcements)
+app.use('/api/announcements', announcementRoutes);
+
+// Sử dụng Routes Tài liệu (Documents)
+app.use('/api/documents', documentRoutes);
 
 // ================= XỬ LÝ LỖI TOÀN CỤC =================
 // Nếu gọi sai đường dẫn API

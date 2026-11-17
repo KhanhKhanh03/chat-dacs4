@@ -205,7 +205,7 @@ export default function CompanyAnnouncementPage() {
             
             {/* Left Column: List */}
             <div className="xl:col-span-8">
-              <Card bordered={false} className="rounded-xl shadow-[0_1px_3px_rgba(20,40,28,0.05)] border border-[#E4EAE6]" bodyStyle={{ padding: 0 }}>
+              <Card bordered={false} className="rounded-xl shadow-[0_1px_3px_rgba(20,40,28,0.05)] border border-[#E4EAE6]" styles={{ body: { padding: 0 } }}>
                 
                 <div className="p-4 sm:p-5 border-b border-[#E9EEEA] flex flex-col sm:flex-row justify-between gap-4">
                   <Input 
