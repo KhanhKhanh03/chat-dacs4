@@ -99,7 +99,7 @@ export default function DocumentPage() {
         content: `File "${currentFileName}" đã tồn tại trong thư mục "${targetFolder}". Bạn có muốn tạo phiên bản mới (Version mới) cho file này không? (Bản cũ vẫn được lưu lại).`,
         okText: 'Yes, create new version',
         cancelText: 'Cancel',
-        okButtonProps: { className: 'bg-black text-[#90EE90]' },
+        okButtonProps: { className: 'bg-[#285C43] text-white' },
         onOk: async () => {
           await processUpload(values);
         }
@@ -220,63 +220,63 @@ export default function DocumentPage() {
   ];
 
   return (
-    <div className="h-full min-h-0 w-full overflow-hidden bg-[#F3F4F6] flex">
+    <div className="h-full min-h-0 w-full overflow-hidden bg-[#F5F7F6] flex">
       {contextHolder}
       
       {/* ================= SIDEBAR ================= */}
-      <div className="w-64 bg-white border-r border-gray-200 flex flex-col hidden md:flex shrink-0">
-        <div className="p-6 border-b border-gray-100">
-          <h2 className="text-xl font-black text-black flex items-center gap-2"><FolderOpen size={24} className="text-[#65C765]"/> Documents</h2>
+      <div className="w-64 bg-white border-r border-[#E5EAE6] flex flex-col hidden md:flex shrink-0">
+        <div className="px-6 py-5 border-b border-[#EDF1EE]">
+          <h2 className="text-lg font-bold tracking-tight text-[#20352A] flex items-center gap-2"><FolderOpen size={24} className="text-[#397653]"/> Documents</h2>
         </div>
         
-        <div className="p-4 space-y-1 flex-1">
+        <div className="p-3 space-y-1 flex-1">
           {SIDEBAR_ITEMS.map(item => {
             const Icon = item.icon;
             const isActive = activeTab === item.key;
             return (
               <button 
                 key={item.key} onClick={() => setActiveTab(item.key)}
-                className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-bold transition ${isActive ? 'bg-[#90EE90]/20 text-black' : 'text-gray-500 hover:bg-gray-50 hover:text-black'}`}
+                className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-bold transition ${isActive ? 'bg-[#EAF2EC] text-[#285C43]' : 'text-[#66736B] hover:bg-[#F5F8F6] hover:text-[#26372D]'}`}
               >
-                <Icon size={18} className={isActive ? 'text-green-700' : ''}/> {item.label}
+                <Icon size={18} className={isActive ? 'text-[#397653]' : ''}/> {item.label}
               </button>
             );
           })}
         </div>
 
         {/* Storage Quota */}
-        <div className="p-6 border-t border-gray-100 bg-gray-50 m-4 rounded-2xl">
+        <div className="p-5 border-t border-[#EDF1EE] bg-[#F7F9F7] m-4 rounded-xl">
           <div className="flex justify-between items-center mb-2">
             <span className="text-xs font-bold text-gray-600">Storage</span>
-            <span className="text-xs font-black text-black">{totalStorageMB.toFixed(1)} MB / 1 GB</span>
+            <span className="text-xs font-bold text-[#20352A]">{totalStorageMB.toFixed(1)} MB / 1 GB</span>
           </div>
-          <Progress percent={storagePercent} showInfo={false} strokeColor="#65C765" trailColor="#e5e7eb" />
+          <Progress percent={storagePercent} showInfo={false} strokeColor="#397653" trailColor="#e5e7eb" />
         </div>
       </div>
 
       {/* ================= MAIN CONTENT ================= */}
-      <div className="flex-1 h-full overflow-y-auto custom-scrollbar p-6">
+      <div className="flex-1 h-full overflow-y-auto custom-scrollbar px-5 py-6 lg:px-8 lg:py-7">
         
         {/* Header */}
         <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4 mb-8">
           <div>
-            <h1 className="text-3xl font-black text-black capitalize">{activeTab === 'my' ? 'My Documents' : activeTab}</h1>
-            <p className="text-gray-500 font-medium mt-1">Manage your files and folders securely.</p>
+            <h1 className="text-[27px] leading-tight font-bold tracking-tight text-[#20352A] capitalize">{activeTab === 'my' ? 'My Documents' : activeTab}</h1>
+            <p className="text-[#758078] text-sm mt-2">Manage your files and folders securely.</p>
           </div>
           {activeTab !== 'trash' && (
-            <Button onClick={() => setIsUploadOpen(true)} className="h-10 rounded-xl bg-black text-[#90EE90] font-bold border-none px-6 hover:bg-gray-800">
+            <Button onClick={() => setIsUploadOpen(true)} className="h-10 rounded-lg bg-[#285C43] text-white font-semibold border-none px-5 shadow-none hover:!bg-[#214B37]">
               <Upload size={16} className="mr-2"/> Upload File
             </Button>
           )}
         </div>
 
         {/* Toolbar */}
-        <div className="flex flex-wrap gap-4 justify-between items-center mb-6 bg-white p-3 rounded-2xl border border-gray-200 shadow-sm">
+        <div className="flex flex-wrap gap-4 justify-between items-center mb-6 bg-white p-4 rounded-xl border border-[#E5EAE6] shadow-[0_1px_2px_rgba(20,40,28,0.04)]">
           <Input 
             placeholder="Search files..." 
             prefix={<Search size={16} className="text-gray-400"/>}
             value={searchText} onChange={e => setSearchText(e.target.value)}
-            className="w-full md:w-80 h-10 rounded-xl"
+            className="w-full md:w-80 h-10 rounded-lg border-[#DDE5DF]"
           />
           <div className="flex items-center gap-3">
             <Select value={sortBy} onChange={setSortBy} className="w-36 h-10" options={[
@@ -285,9 +285,9 @@ export default function DocumentPage() {
               {value: 'name_asc', label: 'Name (A-Z)'},
               {value: 'name_desc', label: 'Name (Z-A)'},
             ]}/>
-            <div className="flex bg-gray-100 p-1 rounded-xl">
-              <button onClick={() => setViewMode('grid')} className={`p-1.5 rounded-lg ${viewMode === 'grid' ? 'bg-white shadow-sm text-black' : 'text-gray-500'}`}><Grid size={18}/></button>
-              <button onClick={() => setViewMode('list')} className={`p-1.5 rounded-lg ${viewMode === 'list' ? 'bg-white shadow-sm text-black' : 'text-gray-500'}`}><List size={18}/></button>
+            <div className="flex bg-[#F1F4F2] p-1 rounded-lg">
+              <button onClick={() => setViewMode('grid')} className={`p-1.5 rounded-lg ${viewMode === 'grid' ? 'bg-white shadow-sm text-[#285C43]' : 'text-gray-500'}`}><Grid size={18}/></button>
+              <button onClick={() => setViewMode('list')} className={`p-1.5 rounded-lg ${viewMode === 'list' ? 'bg-white shadow-sm text-[#285C43]' : 'text-gray-500'}`}><List size={18}/></button>
             </div>
           </div>
         </div>
@@ -295,7 +295,7 @@ export default function DocumentPage() {
         {files.length > 0 && (
           <div className="mb-8">
             <div className="flex justify-between items-center mb-4">
-              <h2 className="text-sm font-black text-gray-500 uppercase tracking-wider flex items-center gap-2">
+              <h2 className="text-xs font-bold text-[#657269] uppercase tracking-[0.12em] flex items-center gap-2">
                 <Folder size={16}/> Folders
               </h2>
             </div>
@@ -304,9 +304,9 @@ export default function DocumentPage() {
               {/* Box "All Files" */}
               <div 
                 onClick={() => setSelectedFolder(null)}
-                className={`cursor-pointer rounded-2xl p-4 flex items-center gap-3 transition-all border-2 ${selectedFolder === null ? 'border-black bg-gray-50' : 'border-gray-200 bg-white hover:border-gray-300'}`}
+                className={`cursor-pointer rounded-2xl p-4 flex items-center gap-3 transition-all border ${selectedFolder === null ? 'border-[#8EAA98] bg-[#F3F7F4]' : 'border-[#E5EAE6] bg-white hover:border-[#B9C9BE] hover:bg-[#FBFCFB]'}`}
               >
-                <div className={`p-2 rounded-xl ${selectedFolder === null ? 'bg-black text-white' : 'bg-gray-100 text-gray-500'}`}>
+                <div className={`p-2 rounded-xl ${selectedFolder === null ? 'bg-[#285C43] text-white' : 'bg-[#F0F4F1] text-[#718078]'}`}>
                   <FolderOpen size={20}/>
                 </div>
                 <div>
@@ -323,9 +323,9 @@ export default function DocumentPage() {
                   <div 
                     key={folderName}
                     onClick={() => setSelectedFolder(folderName)}
-                    className={`cursor-pointer rounded-2xl p-4 flex items-center gap-3 transition-all border-2 ${isSelected ? 'border-black bg-gray-50' : 'border-gray-200 bg-white hover:border-gray-300'}`}
+                    className={`cursor-pointer rounded-2xl p-4 flex items-center gap-3 transition-all border ${isSelected ? 'border-[#8EAA98] bg-[#F3F7F4]' : 'border-[#E5EAE6] bg-white hover:border-[#B9C9BE] hover:bg-[#FBFCFB]'}`}
                   >
-                    <div className={`p-2 rounded-xl ${isSelected ? 'bg-black text-white' : 'bg-gray-100 text-gray-500'}`}>
+                    <div className={`p-2 rounded-xl ${isSelected ? 'bg-[#285C43] text-white' : 'bg-[#F0F4F1] text-[#718078]'}`}>
                       <Folder size={20}/>
                     </div>
                     <div className="min-w-0 flex-1">
@@ -363,13 +363,13 @@ export default function DocumentPage() {
                   const Icon = fileInfo.icon;
                   const isStarred = file.starredBy?.includes(user?._id);
                   return (
-                    <Card key={file._id} hoverable className="rounded-2xl border-gray-200 overflow-hidden group" bodyStyle={{ padding: 0 }} onClick={() => setSelectedFile(file)}>
+                    <Card key={file._id} hoverable className="rounded-xl border-[#E5EAE6] overflow-hidden group shadow-[0_1px_3px_rgba(20,40,28,0.04)] hover:shadow-[0_8px_22px_rgba(20,40,28,0.08)] transition-shadow" bodyStyle={{ padding: 0 }} onClick={() => setSelectedFile(file)}>
                       <div className={`h-32 flex items-center justify-center ${fileInfo.color.replace('text-','bg-').replace('50','100/50')}`}>
                         <Icon size={40} className={fileInfo.color.split(' ')[1]} />
                       </div>
                       <div className="p-4 relative">
-                        <h3 className="font-bold text-sm text-black truncate pr-6" title={file.name}>{file.name}</h3>
-                        <p className="text-xs text-gray-500 mt-1">{file.size} • {dayjs(file.createdAt).format('MMM DD')}</p>
+                        <h3 className="font-semibold text-sm text-[#29382F] truncate pr-6" title={file.name}>{file.name}</h3>
+                        <p className="text-xs text-[#7A857E] mt-1">{file.size} • {dayjs(file.createdAt).format('MMM DD')}</p>
                         
                         {/* Action buttons hover */}
                         <div className="absolute top-4 right-4 opacity-0 group-hover:opacity-100 transition-opacity flex flex-col gap-1 bg-white/90 p-1 rounded-lg backdrop-blur">
@@ -387,23 +387,23 @@ export default function DocumentPage() {
           // Chế độ xem dạng DANH SÁCH
           return (
             <Card bordered={false} className="rounded-2xl shadow-sm border border-gray-200" bodyStyle={{ padding: 0 }}>
-              <div className="hidden md:grid grid-cols-12 gap-4 bg-gray-50 px-6 py-3 text-xs font-bold text-gray-500 uppercase tracking-wider">
+              <div className="hidden md:grid grid-cols-12 gap-4 bg-[#F7F9F7] px-6 py-3 text-[11px] font-bold text-[#68756D] uppercase tracking-[0.1em]">
                   <div className="col-span-5">Name</div>
                   <div className="col-span-2">Owner</div>
                   <div className="col-span-2">Date</div>
                   <div className="col-span-1">Size</div>
                   <div className="col-span-2 text-right">Actions</div>
               </div>
-              <div className="divide-y divide-gray-100">
+              <div className="divide-y divide-[#EEF1EF]">
                   {displayedFiles.map(file => {
                     const fileInfo = getFileInfo(file.type);
                     const Icon = fileInfo.icon;
                     const isStarred = file.starredBy?.includes(user?._id);
                     return (
-                      <div key={file._id} onClick={() => setSelectedFile(file)} className="grid grid-cols-1 md:grid-cols-12 gap-4 items-center px-6 py-4 hover:bg-gray-50 cursor-pointer transition">
+                      <div key={file._id} onClick={() => setSelectedFile(file)} className="grid grid-cols-1 md:grid-cols-12 gap-4 items-center px-6 py-4 hover:bg-[#F7FAF8] cursor-pointer transition-colors">
                         <div className="col-span-5 flex items-center gap-3">
                           <div className={`p-2 rounded-lg ${fileInfo.color}`}><Icon size={18}/></div>
-                          <span className="font-bold text-sm text-black truncate">{file.name}</span>
+                          <span className="font-semibold text-sm text-[#29382F] truncate">{file.name}</span>
                         </div>
                         <div className="col-span-2 text-sm text-gray-600 font-medium">{file.uploader?.fullName}</div>
                         <div className="col-span-2 text-sm text-gray-500">{dayjs(file.createdAt).format('MMM DD, YYYY')}</div>
@@ -430,7 +430,7 @@ export default function DocumentPage() {
       </div>
 
       {/* ================= MODAL PREVIEW FILE ================= */}
-      <Modal open={!!previewFile} onCancel={() => setPreviewFile(null)} footer={null} width="90%" style={{ top: 20 }} centered title={<span className="font-black text-black">{previewFile?.name}</span>}>
+      <Modal open={!!previewFile} onCancel={() => setPreviewFile(null)} footer={null} width="90%" style={{ top: 20 }} centered title={<span className="font-bold text-[#20352A]">{previewFile?.name}</span>}>
   {previewFile?.type === 'img' ? (
     <div className="flex justify-center bg-gray-900 rounded-xl overflow-hidden">
       <img src={`http://localhost:5000${previewFile.url}`} alt="preview" className="max-h-[80vh] object-contain" />
@@ -442,16 +442,16 @@ export default function DocumentPage() {
             <FileText size={48} className="mx-auto text-gray-300 mb-4" />
             <p className="font-bold text-lg">Preview not available</p>
             <p className="text-sm mt-1">Please download the file to view it on your device.</p>
-            <Button onClick={() => window.open(`http://localhost:5000${previewFile.url}`, '_blank')} className="mt-6 bg-black text-white rounded-xl">Download Now</Button>
+            <Button onClick={() => window.open(`http://localhost:5000${previewFile.url}`, '_blank')} className="mt-6 bg-[#285C43] text-white rounded-lg">Download Now</Button>
           </div>
         )}
       </Modal>
 
       {/* ================= MODAL DETAILS FILE ================= */}
-      <Modal open={!!selectedFile} onCancel={() => setSelectedFile(null)} footer={null} width={500} centered title={<span className="font-black text-black">File Details</span>}>
+      <Modal open={!!selectedFile} onCancel={() => setSelectedFile(null)} footer={null} width={500} centered title={<span className="font-bold text-[#20352A]">File Details</span>}>
         {selectedFile && (
           <div className="pt-2">
-             <div className="flex items-center gap-3 bg-gray-50 p-4 rounded-xl border border-gray-100 mb-6">
+             <div className="flex items-center gap-3 bg-[#F6F8F6] p-4 rounded-xl border border-[#E8EDE9] mb-6">
                 <div className={`p-3 rounded-xl ${getFileInfo(selectedFile.type).color}`}><FileText size={24}/></div>
                 <div className="min-w-0">
                   <h3 className="font-bold text-black truncate">{selectedFile.name}</h3>
@@ -496,11 +496,11 @@ export default function DocumentPage() {
              )}
 
                           <div className="flex gap-2 mt-8">
-               <Button block onClick={() => handleDownload(selectedFile.url, selectedFile.name)} icon={<Download size={16}/>} className="h-10 rounded-xl font-bold border-gray-300">Download</Button>
-               <Button block onClick={() => { setRenameValue(selectedFile.name); setIsRenameOpen(true); }} icon={<Edit size={16}/>} className="h-10 rounded-xl font-bold border-gray-300">Rename</Button>
+               <Button block onClick={() => handleDownload(selectedFile.url, selectedFile.name)} icon={<Download size={16}/>} className="h-10 rounded-lg font-semibold border-[#D7E0D9]">Download</Button>
+               <Button block onClick={() => { setRenameValue(selectedFile.name); setIsRenameOpen(true); }} icon={<Edit size={16}/>} className="h-10 rounded-lg font-semibold border-[#D7E0D9]">Rename</Button>
                
                {/* THÊM NÚT SHARE Ở ĐÂY */}
-               <Button block onClick={openShareModal} icon={<UserPlus size={16}/>} className="h-10 rounded-xl font-bold border-gray-300 bg-[#90EE90]/20 hover:bg-[#90EE90]/40 text-green-800">Share</Button>
+               <Button block onClick={openShareModal} icon={<UserPlus size={16}/>} className="h-10 rounded-lg font-semibold border-[#D7E0D9] bg-[#EAF2EC] hover:bg-[#DDEAE0] text-[#285C43]">Share</Button>
              </div>
           </div>
         )}
@@ -510,12 +510,12 @@ export default function DocumentPage() {
         open={isShareOpen} 
         onCancel={() => setIsShareOpen(false)} 
         onOk={handleShare}
-        title={<span className="font-black text-black">Share Document</span>}
+        title={<span className="font-bold text-[#20352A]">Share Document</span>}
         okText="Share Now"
-        okButtonProps={{ className: 'bg-black text-[#90EE90] font-bold border-none' }}
+        okButtonProps={{ className: 'bg-[#285C43] text-white font-bold border-none' }}
       >
         <div className="mt-4 space-y-4">
-          <div className="bg-blue-50 text-blue-700 p-3 rounded-xl text-sm font-medium flex items-start gap-2">
+          <div className="bg-[#F0F5F1] text-[#42624D] p-3 rounded-lg text-sm font-medium flex items-start gap-2">
             <Users size={18} className="shrink-0 mt-0.5" />
             <p>Select colleagues to share this document with. They will see it in their "Shared Documents" tab.</p>
           </div>
@@ -536,15 +536,15 @@ export default function DocumentPage() {
         </div>
       </Modal>
       {/* MODAL RENAME */}
-      <Modal open={isRenameOpen} onCancel={() => setIsRenameOpen(false)} onOk={handleRename} title="Rename File" okText="Save" okButtonProps={{className:'bg-black text-[#90EE90]'}}>
-        <Input value={renameValue} onChange={e => setRenameValue(e.target.value)} className="mt-4 h-10 rounded-xl"/>
+      <Modal open={isRenameOpen} onCancel={() => setIsRenameOpen(false)} onOk={handleRename} title="Rename File" okText="Save" okButtonProps={{className:'bg-[#285C43] text-white'}}>
+        <Input value={renameValue} onChange={e => setRenameValue(e.target.value)} className="mt-4 h-10 rounded-lg border-[#DDE5DF]"/>
       </Modal>
 
       {/* ================= MODAL UPLOAD ================= */}
-      <Modal open={isUploadOpen} onCancel={() => setIsUploadOpen(false)} footer={null} title={<span className="font-black text-black">Upload New Document</span>}>
+      <Modal open={isUploadOpen} onCancel={() => setIsUploadOpen(false)} footer={null} title={<span className="font-bold text-[#20352A]">Upload New Document</span>}>
         <Form form={uploadForm} layout="vertical" onFinish={handleUpload} className="mt-4">
           <Form.Item label={<span className="font-bold">Select File</span>} required>
-            <AntUpload.Dragger multiple={false} beforeUpload={() => false} fileList={fileList} onChange={({fileList}) => setFileList(fileList)} className="bg-gray-50 rounded-xl">
+            <AntUpload.Dragger multiple={false} beforeUpload={() => false} fileList={fileList} onChange={({fileList}) => setFileList(fileList)} className="bg-[#F7F9F7] rounded-xl">
   <p className="ant-upload-drag-icon"><CloudUpload size={32} className="text-gray-400 mx-auto"/></p>
   <p className="font-semibold text-gray-600 mt-2">Click or drag file here</p>
 </AntUpload.Dragger>
@@ -554,7 +554,7 @@ export default function DocumentPage() {
           </Form.Item>
           <div className="flex justify-end gap-3 mt-6">
             <Button onClick={() => setIsUploadOpen(false)} className="h-10 rounded-xl font-bold">Cancel</Button>
-            <Button htmlType="submit" className="h-10 rounded-xl bg-black text-[#90EE90] font-bold border-none px-6">Upload</Button>
+            <Button htmlType="submit" className="h-10 rounded-xl bg-[#285C43] text-white font-bold border-none px-6">Upload</Button>
           </div>
         </Form>
       </Modal>
