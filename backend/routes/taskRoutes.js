@@ -29,7 +29,7 @@ const auth = async (req, res, next) => {
 };
 
 // ==========================================
-// HELPER: LẤY ID AN TOÀN (tránh lỗi toString)
+// HELPER: LẤY ID AN TOÀN
 // ==========================================
 const safeId = (obj) => {
   if (!obj) return null;
@@ -70,6 +70,7 @@ const cleanupOldDoneTasks = async () => {
 
 // ==========================================
 // HELPER: KIỂM TRA USER CÓ PHẢI ASSIGNEE KHÔNG
+// Nếu task giao cho group/company, tất cả members đều là assignee
 // ==========================================
 const isAssignee = async (task, userId) => {
   if (!task.assignee) return false;
@@ -80,6 +81,7 @@ const isAssignee = async (task, userId) => {
   if (task.assigneeType === 'user') {
     return assigneeId === uid;
   }
+  // Group hoặc Department: Kiểm tra user có trong mảng members của Conversation không
   const conv = await Conversation.findOne({ _id: task.assignee, members: uid });
   return !!conv;
 };
@@ -129,7 +131,6 @@ router.get('/', auth, async (req, res) => {
 
 // ==========================================
 // POST /tasks — TẠO TASK
-// (Đã thêm ràng buộc: Employee không được giao cho Admin/Manager)
 // ==========================================
 router.post('/', auth, async (req, res) => {
   try {
@@ -149,17 +150,14 @@ router.post('/', auth, async (req, res) => {
       const u = await User.findById(assigneeId);
       if (!u) return res.status(404).json({ message: 'Assignee user not found' });
       
-      // RÀNG BUỘC: Employee không được giao task cho Admin hoặc Manager
       if (req.user.role === 'employee' && (u.role === 'admin' || u.role === 'manager')) {
         return res.status(403).json({ message: 'Employees cannot assign tasks to Admin or Manager!' });
       }
-
       departmentId = u.department;
     } else if (assigneeType === 'group' || assigneeType === 'department') {
       const conv = await Conversation.findById(assigneeId);
       if (!conv) return res.status(404).json({ message: 'Conversation not found' });
       
-      // RÀNG BUỘC: Employee không được giao task cho phòng ban (group company)
       if (req.user.role === 'employee' && assigneeType === 'department') {
         return res.status(403).json({ message: 'Employees cannot assign tasks to a whole department!' });
       }
@@ -179,16 +177,8 @@ router.post('/', auth, async (req, res) => {
     const priority = calcPriority(deadline, 'todo', null);
 
     const task = await Task.create({
-      title,
-      description,
-      assigneeType,
-      assignee: assigneeId,
-      assigneeModel,
-      department: departmentId,
-      deadline,
-      priority,
-      status: 'todo',
-      createdBy: req.user._id,
+      title, description, assigneeType, assignee: assigneeId, assigneeModel,
+      department: departmentId, deadline, priority, status: 'todo', createdBy: req.user._id,
     });
 
     await ActivityLog.create({
@@ -211,7 +201,6 @@ router.post('/', auth, async (req, res) => {
 
 // ==========================================
 // PUT /tasks/:id — SỬA TASK
-// (Chỉ Creator được sửa khi task ở cột To do)
 // ==========================================
 router.put('/:id', auth, async (req, res) => {
   try {
@@ -225,8 +214,6 @@ router.put('/:id', auth, async (req, res) => {
     if (!isAdmin && !isCreator) {
       return res.status(403).json({ message: 'Only creator or admin can edit' });
     }
-
-    // RÀNG BUỘC: Người tạo chỉ được sửa khi task ở cột To do
     if (!isAdmin && task.status !== 'todo') {
       return res.status(400).json({ message: 'You can only edit tasks in the To Do column' });
     }
@@ -247,9 +234,7 @@ router.put('/:id', auth, async (req, res) => {
     await task.save();
 
     const populated = await Task.findById(task._id)
-      .populate('assignee')
-      .populate('department', 'name code')
-      .populate('createdBy', 'fullName employeeId avatar');
+      .populate('assignee').populate('department', 'name code').populate('createdBy', 'fullName employeeId avatar');
     res.json(populated);
   } catch (err) {
     res.status(500).json({ message: err.message });
@@ -257,15 +242,13 @@ router.put('/:id', auth, async (req, res) => {
 });
 
 // ==========================================
-// PATCH /tasks/:id/accept — ASSIGNEE NHẬN TASK (todo → in_progress)
+// PATCH /tasks/:id/accept — Assignee nhận task (todo → in_progress)
 // ==========================================
 router.patch('/:id/accept', auth, async (req, res) => {
   try {
     const task = await Task.findById(req.params.id);
     if (!task) return res.status(404).json({ message: 'Task not found' });
-    if (task.status !== 'todo') {
-      return res.status(400).json({ message: 'Task is not in To Do' });
-    }
+    if (task.status !== 'todo') return res.status(400).json({ message: 'Task is not in To Do' });
 
     const allowed = await isAssignee(task, req.user._id);
     if (!allowed) return res.status(403).json({ message: 'You are not the assignee' });
@@ -275,12 +258,7 @@ router.patch('/:id/accept', auth, async (req, res) => {
     task.priority = calcPriority(task.deadline, task.status, task.updatedAt);
     await task.save();
 
-    await ActivityLog.create({
-      userId: req.user._id,
-      action: 'ACCEPT_TASK',
-      target: task._id.toString(),
-    });
-
+    await ActivityLog.create({ userId: req.user._id, action: 'ACCEPT_TASK', target: task._id.toString() });
     res.json(task);
   } catch (err) {
     res.status(500).json({ message: err.message });
@@ -288,41 +266,8 @@ router.patch('/:id/accept', auth, async (req, res) => {
 });
 
 // ==========================================
-// PATCH /tasks/:id/review — ASSIGNEE CHUYỂN SANG REVIEW (in_progress → review)
-// (Thay thế cho việc Upload file)
-// ==========================================
-router.patch('/:id/review', auth, async (req, res) => {
-  try {
-    const task = await Task.findById(req.params.id);
-    if (!task) return res.status(404).json({ message: 'Task not found' });
-    if (task.status !== 'in_progress') {
-      return res.status(400).json({ message: 'Task must be in In Progress to move to Review' });
-    }
-
-    const allowed = await isAssignee(task, req.user._id);
-    if (!allowed) return res.status(403).json({ message: 'You are not the assignee' });
-
-    task.status = 'review';
-    const now = new Date();
-    task.updatedAt = now;
-    task.priority = calcPriority(task.deadline, task.status, now);
-    await task.save();
-
-    await ActivityLog.create({
-      userId: req.user._id,
-      action: 'MOVE_TO_REVIEW',
-      target: task._id.toString(),
-    });
-
-    res.json(task);
-  } catch (err) {
-    res.status(500).json({ message: err.message });
-  }
-});
-
-// ==========================================
-// POST /tasks/:id/upload — ASSIGNEE UPLOAD FILE (in_progress → review)
-// (Vẫn giữ lại API này nếu cần dùng cho tương lai, nhưng UI đã ẩn)
+// POST /tasks/:id/upload — Assignee upload file (in_progress → review)
+// (Bất kỳ ai trong group/company đều có quyền upload)
 // ==========================================
 router.post('/:id/upload', auth, upload.array('files', 20), async (req, res) => {
   try {
@@ -339,15 +284,8 @@ router.post('/:id/upload', auth, upload.array('files', 20), async (req, res) => 
     if (!files.length) return res.status(400).json({ message: 'No files uploaded' });
 
     const typeMap = {
-      pdf: 'pdf',
-      doc: 'doc',
-      docx: 'doc',
-      xls: 'excel',
-      xlsx: 'excel',
-      png: 'img',
-      jpg: 'img',
-      jpeg: 'img',
-      gif: 'img',
+      pdf: 'pdf', doc: 'doc', docx: 'doc', xls: 'excel', xlsx: 'excel',
+      png: 'img', jpg: 'img', jpeg: 'img', gif: 'img',
     };
 
     const createdDocIds = [];
@@ -385,8 +323,7 @@ router.post('/:id/upload', auth, upload.array('files', 20), async (req, res) => 
     });
 
     const populated = await Task.findById(task._id)
-      .populate('assignee')
-      .populate('department', 'name code')
+      .populate('assignee').populate('department', 'name code')
       .populate('createdBy', 'fullName employeeId avatar')
       .populate('attachments', 'name type size url');
 
@@ -397,15 +334,13 @@ router.post('/:id/upload', auth, upload.array('files', 20), async (req, res) => 
 });
 
 // ==========================================
-// PATCH /tasks/:id/approve — CREATOR DUYỆT (review → done)
+// PATCH /tasks/:id/approve — Creator duyệt (review → done)
 // ==========================================
 router.patch('/:id/approve', auth, async (req, res) => {
   try {
     const task = await Task.findById(req.params.id);
     if (!task) return res.status(404).json({ message: 'Task not found' });
-    if (task.status !== 'review') {
-      return res.status(400).json({ message: 'Task is not in Review' });
-    }
+    if (task.status !== 'review') return res.status(400).json({ message: 'Task is not in Review' });
 
     const isAdmin = req.user.role === 'admin';
     const creatorId = safeId(task.createdBy);
@@ -424,12 +359,7 @@ router.patch('/:id/approve', auth, async (req, res) => {
     
     await task.save();
 
-    await ActivityLog.create({
-      userId: req.user._id,
-      action: 'APPROVE_TASK',
-      target: task._id.toString(),
-    });
-
+    await ActivityLog.create({ userId: req.user._id, action: 'APPROVE_TASK', target: task._id.toString() });
     res.json(task);
   } catch (err) {
     res.status(500).json({ message: err.message });
@@ -438,8 +368,6 @@ router.patch('/:id/approve', auth, async (req, res) => {
 
 // ==========================================
 // DELETE /tasks/:id
-// Admin: xóa task + files
-// Creator: chỉ xóa khi todo/in_progress/review (files giữ lại)
 // ==========================================
 router.delete('/:id', auth, async (req, res) => {
   try {
@@ -451,12 +379,8 @@ router.delete('/:id', auth, async (req, res) => {
     const isCreator = creatorId && creatorId === safeId(req.user._id);
 
     if (!isAdmin) {
-      if (!isCreator) {
-        return res.status(403).json({ message: 'You cannot delete this task' });
-      }
-      if (task.status === 'done') {
-        return res.status(400).json({ message: 'Cannot delete completed tasks' });
-      }
+      if (!isCreator) return res.status(403).json({ message: 'You cannot delete this task' });
+      if (task.status === 'done') return res.status(400).json({ message: 'Cannot delete completed tasks' });
     }
 
     if (isAdmin) {
@@ -466,13 +390,7 @@ router.delete('/:id', auth, async (req, res) => {
     }
 
     await task.deleteOne();
-
-    await ActivityLog.create({
-      userId: req.user._id,
-      action: 'DELETE_TASK',
-      target: task._id.toString(),
-    });
-
+    await ActivityLog.create({ userId: req.user._id, action: 'DELETE_TASK', target: task._id.toString() });
     res.json({ message: 'Task deleted successfully' });
   } catch (err) {
     res.status(500).json({ message: err.message });
@@ -480,8 +398,7 @@ router.delete('/:id', auth, async (req, res) => {
 });
 
 // ==========================================
-// GET /tasks/assignees/options — LẤY DANH SÁCH ĐỂ CHỌN ASSIGNEE
-// (Đã lọc bỏ Admin/Manager nếu người gọi là Employee)
+// GET /tasks/assignees/options
 // ==========================================
 router.get('/assignees/options', auth, async (req, res) => {
   try {
@@ -493,26 +410,17 @@ router.get('/assignees/options', auth, async (req, res) => {
     } else if (me.role === 'manager') {
       usersQuery = { $or: [{ _id: me._id }, { department: me.department }] };
     } else {
-      // Employee: Chỉ lấy những user là employee (không lấy admin, manager)
       usersQuery = { role: 'employee' };
     }
 
     const users = await User.find(usersQuery).select('fullName employeeId avatar role');
 
-    const groups = await Conversation.find({
-      type: 'group',
-      members: me._id,
-    }).select('name avatar');
-
-    const companyGroups = await Conversation.find({
-      type: 'company',
-      members: me._id,
-    }).select('name avatar department').populate('department', 'name code');
+    const groups = await Conversation.find({ type: 'group', members: me._id }).select('name avatar');
+    const companyGroups = await Conversation.find({ type: 'company', members: me._id }).select('name avatar department').populate('department', 'name code');
 
     res.json({
       users,
       groups,
-      // Nếu là employee, trả về mảng rỗng cho departments để đề phòng
       departments: me.role === 'employee' ? [] : companyGroups,
     });
   } catch (err) {
@@ -521,7 +429,7 @@ router.get('/assignees/options', auth, async (req, res) => {
 });
 
 // ==========================================
-// GET /tasks/documents/:id/download — TẢI FILE (giải mã base64)
+// GET /tasks/documents/:id/download
 // ==========================================
 router.get('/documents/:id/download', auth, async (req, res) => {
   try {
