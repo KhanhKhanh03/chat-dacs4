@@ -159,3 +159,4 @@ router.put('/password', verifyToken, async (req, res) => {
 });
 
 module.exports = router;
+module.exports.verifyToken = verifyToken;
