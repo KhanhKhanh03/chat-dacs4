@@ -2,13 +2,13 @@ require('dotenv').config();
 const express = require('express');
 const mongoose = require('mongoose');
 const cors = require('cors');
-const path = require('path'); // Thêm thư viện path để xử lý đường dẫn
+const path = require('path');
 
 // Import các Routes
 const adminRoutes = require('./routes/adminRoutes');
-const { router: authRoutes } = require('./routes/authRoutes');
-const announcementRoutes = require('./routes/announcementRoutes');
-const documentRoutes = require('./routes/documentRoutes');
+const authRoutes = require('./routes/authRoutes');
+const taskRoutes = require('./routes/taskRoutes');
+
 const app = express();
 
 // ================= MIDDLEWARE =================
@@ -44,8 +44,10 @@ app.use('/api/admin', adminRoutes);
 
 // Sử dụng Routes Xác thực (Auth)
 app.use('/api/auth', authRoutes);
-app.use('/api/announcements', announcementRoutes);
-app.use('/api/documents', documentRoutes);
+
+// Sử dụng Routes Công việc (Tasks)
+app.use('/api/tasks', taskRoutes);
+
 // ================= XỬ LÝ LỖI TOÀN CỤC =================
 // Nếu gọi sai đường dẫn API
 app.use((req, res, next) => {
@@ -64,4 +66,5 @@ app.listen(PORT, () => {
   console.log(`🚀 Server Backend đang chạy tại: http://localhost:${PORT}`);
   console.log(`👉 Link test API: http://localhost:${PORT}/api/health`);
   console.log(`👉 Link API Admin: http://localhost:${PORT}/api/admin/users`);
+  console.log(`👉 Link API Tasks: http://localhost:${PORT}/api/tasks`);
 });

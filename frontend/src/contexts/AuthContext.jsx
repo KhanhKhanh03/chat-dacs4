@@ -1,40 +1,64 @@
 import { createContext, useContext, useState, useEffect } from 'react';
-import { authApi } from '../api/authApi';
 
-const AuthContext = createContext();
+const AuthContext = createContext(null);
 
 export const AuthProvider = ({ children }) => {
   const [user, setUser] = useState(null);
+  const [token, setToken] = useState(null);
   const [loading, setLoading] = useState(true);
 
+  // Khởi tạo trạng thái từ localStorage khi ứng dụng tải lần đầu
   useEffect(() => {
-    // Kiểm tra xem có token lưu trong máy không
+    const storedToken = localStorage.getItem('token');
     const storedUser = localStorage.getItem('user');
-    const token = localStorage.getItem('token');
-    
-    if (storedUser && token) {
-      setUser(JSON.parse(storedUser));
+
+    if (storedToken && storedUser) {
+      try {
+        setToken(storedToken);
+        setUser(JSON.parse(storedUser));
+      } catch (error) {
+        console.error('Lỗi đọc dữ liệu từ localStorage:', error);
+        localStorage.removeItem('token');
+        localStorage.removeItem('user');
+      }
     }
     setLoading(false);
   }, []);
 
-  const login = (userData, token) => {
-    localStorage.setItem('token', token);
-    localStorage.setItem('user', JSON.stringify(userData));
+  // Hàm Đăng nhập
+  const login = (userData, accessToken) => {
     setUser(userData);
+    setToken(accessToken);
+    localStorage.setItem('token', accessToken);
+    localStorage.setItem('user', JSON.stringify(userData));
   };
 
+  // Hàm Đăng xuất
   const logout = () => {
+    setUser(null);
+    setToken(null);
     localStorage.removeItem('token');
     localStorage.removeItem('user');
-    setUser(null);
+  };
+
+  // Hàm Cập nhật thông tin User (dùng khi sửa Profile)
+  const updateUser = (newUserData) => {
+    setUser(newUserData);
+    localStorage.setItem('user', JSON.stringify(newUserData));
   };
 
   return (
-    <AuthContext.Provider value={{ user, login, logout, loading }}>
+    <AuthContext.Provider value={{ user, token, loading, login, logout, updateUser }}>
       {children}
     </AuthContext.Provider>
   );
 };
 
-export const useAuth = () => useContext(AuthContext);
+// Custom hook để sử dụng AuthContext dễ dàng hơn
+export const useAuth = () => {
+  const context = useContext(AuthContext);
+  if (!context) {
+    throw new Error('useAuth phải được sử dụng bên trong AuthProvider');
+  }
+  return context;
+};

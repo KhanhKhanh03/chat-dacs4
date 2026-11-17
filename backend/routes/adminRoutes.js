@@ -251,21 +251,40 @@ router.post('/departments', async (req, res) => {
     const { name, code, description, managerId } = req.body;
     const adminId = req.headers['x-user-id'];
 
-    if (!managerId) {
-      return res.status(400).json({ message: 'Please select a manager for this department!' });
-    }
-
-    const newDept = new Department({ name, code, description, manager: managerId });
+    // Manager là OPTIONAL - không bắt buộc
+    const newDept = new Department({
+      name,
+      code,
+      description,
+      manager: managerId || null,
+    });
     await newDept.save();
 
-    await User.findByIdAndUpdate(managerId, { role: 'manager', department: newDept._id });
+    // Chỉ cập nhật role/department cho manager nếu có chọn
+    if (managerId) {
+      await User.findByIdAndUpdate(managerId, {
+        role: 'manager',
+        department: newDept._id,
+      });
+    }
 
     if (adminId) {
-      await ActivityLog.create({ userId: adminId, action: 'CREATE_DEPARTMENT', target: newDept._id.toString() });
+      await ActivityLog.create({
+        userId: adminId,
+        action: 'CREATE_DEPARTMENT',
+        target: newDept._id.toString(),
+      });
     }
-    res.status(201).json(newDept);
+
+    // Populate manager để trả về đúng format cho frontend
+    const populated = await Department.findById(newDept._id)
+      .populate('manager', 'fullName employeeId');
+
+    res.status(201).json(populated);
   } catch (error) {
-    if (error.code === 11000) return res.status(400).json({ message: 'Department name or code already exists!' });
+    if (error.code === 11000) {
+      return res.status(400).json({ message: 'Department name or code already exists!' });
+    }
     res.status(500).json({ message: error.message });
   }
 });
@@ -274,42 +293,67 @@ router.put('/departments/:id', async (req, res) => {
   try {
     const { managerId, ...rest } = req.body;
     const adminId = req.headers['x-user-id'];
-    
-    if (!managerId) {
-      return res.status(400).json({ message: 'Please select a manager for this department!' });
-    }
 
     const deptId = req.params.id;
     const oldDept = await Department.findById(deptId);
     if (!oldDept) return res.status(404).json({ message: 'Department not found' });
-    
-    const oldManagerId = oldDept.manager;
 
+    const oldManagerId = oldDept.manager ? oldDept.manager.toString() : null;
+    const newManagerId = managerId || null;
+
+    // Cập nhật department (manager có thể null)
     const updatedDept = await Department.findByIdAndUpdate(
-      deptId, 
-      { ...rest, manager: managerId }, 
+      deptId,
+      { ...rest, manager: newManagerId },
       { new: true }
-    );
+    ).populate('manager', 'fullName employeeId');
 
-    if (oldManagerId && oldManagerId.toString() !== managerId) {
+    // Xử lý thay đổi manager
+    if (oldManagerId && oldManagerId !== newManagerId) {
+      // Manager cũ bị gỡ -> hạ role về employee (giữ department cũ)
       await User.findByIdAndUpdate(oldManagerId, { role: 'employee' });
     }
 
-    await User.findByIdAndUpdate(managerId, { role: 'manager', department: deptId });
-    
-    await Conversation.updateMany(
-      { department: new mongoose.Types.ObjectId(deptId), type: 'company' },
-      { createdBy: managerId }
-    );
+    if (newManagerId && newManagerId !== oldManagerId) {
+      // Manager mới -> set role manager + department
+      await User.findByIdAndUpdate(newManagerId, {
+        role: 'manager',
+        department: deptId,
+      });
 
-    // ĐỒNG BỘ: Cập nhật lại members cho nhóm company (vì manager thay đổi)
+      // Cập nhật createdBy cho nhóm company
+      await Conversation.updateMany(
+        { department: new mongoose.Types.ObjectId(deptId), type: 'company' },
+        { createdBy: newManagerId }
+      );
+    }
+
+    // Nếu bỏ manager (newManagerId = null) -> reset createdBy về 'none'
+    if (!newManagerId) {
+      await Conversation.updateMany(
+        { department: new mongoose.Types.ObjectId(deptId), type: 'company' },
+        { createdBy: 'none' }
+      );
+    }
+
+    // Đồng bộ lại members nhóm company
     await syncCompanyGroupMembers(deptId);
 
     if (adminId) {
-      await ActivityLog.create({ userId: adminId, action: 'UPDATE_DEPARTMENT', target: deptId });
+      await ActivityLog.create({
+        userId: adminId,
+        action: 'UPDATE_DEPARTMENT',
+        target: deptId,
+      });
     }
+
     res.json(updatedDept);
-  } catch (error) { res.status(500).json({ message: error.message }); }
+  } catch (error) {
+    if (error.code === 11000) {
+      return res.status(400).json({ message: 'Department name or code already exists!' });
+    }
+    res.status(500).json({ message: error.message });
+  }
 });
 
 router.delete('/departments/:id', async (req, res) => {

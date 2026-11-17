@@ -60,11 +60,18 @@ export default function DepartmentManagementTab() {
   const handleSave = async (values) => {
     try {
       const config = { headers: { 'x-user-id': '6af488c31c02dfd960c13655' } };
+
+      // Đảm bảo managerId rỗng được gửi là null (không bắt buộc manager)
+      const payload = {
+        ...values,
+        managerId: values.managerId || null,
+      };
+
       if (editingDept) {
-        await axios.put(`${API_URL}/departments/${editingDept._id}`, values, config);
+        await axios.put(`${API_URL}/departments/${editingDept._id}`, payload, config);
         message.success('Department updated successfully!');
       } else {
-        await axios.post(`${API_URL}/departments`, values, config);
+        await axios.post(`${API_URL}/departments`, payload, config);
         message.success('Department created successfully!');
       }
       setIsModalVisible(false);
@@ -270,6 +277,7 @@ export default function DepartmentManagementTab() {
             </Form.Item>
           </div>
 
+          {/* Manager: KHÔNG bắt buộc - không có rules required */}
           <Form.Item 
             name="managerId" 
             label={<span className="font-bold">Manager (Optional)</span>}
@@ -277,7 +285,7 @@ export default function DepartmentManagementTab() {
             <Select 
               className="h-10"
               allowClear 
-              placeholder="Select a manager from this department or Admin..."
+              placeholder="Select a manager from this department or Admin (optional)..."
               showSearch 
               optionFilterProp="children"
             >
