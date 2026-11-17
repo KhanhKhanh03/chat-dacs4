@@ -22,6 +22,7 @@ const departmentSchema = new mongoose.Schema(
     manager: {
       type: mongoose.Schema.Types.ObjectId,
       ref: 'User', // Liên kết đến bảng User để lấy Trưởng phòng
+      required: false, // KHÔNG bắt buộc - phòng ban có thể chưa có trưởng phòng
       default: null, // Ban đầu chưa có trưởng phòng
     },
   },
