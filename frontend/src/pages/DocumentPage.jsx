@@ -206,8 +206,8 @@ export default function DocumentPage() {
       messageApi.error({ content: 'Download failed', key: 'download' });
     }
   };
-  // Tính dung lượng Storage (Giả lập tính từ mảng files hiện tại)
-  const totalStorageMB = files.reduce((acc, file) => acc + parseFloat(file.size), 0);
+    // Tính dung lượng Storage (Đổi từ bytes sang MB)
+  const totalStorageMB = files.reduce((acc, file) => acc + (Number(file.size) || 0), 0) / (1024 * 1024);
   const storageQuotaMB = 1000; // 1GB limit
   const storagePercent = Math.min((totalStorageMB / storageQuotaMB) * 100, 100);
 
