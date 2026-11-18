@@ -17,7 +17,8 @@ const uploadDocument = async (req, res) => {
     else if (['.xls', '.xlsx', '.csv'].includes(fileExt)) type = 'excel';
     else if (['.png', '.jpg', '.jpeg', '.gif'].includes(fileExt)) type = 'img';
 
-    const sizeInMB = (req.file.size / (1024 * 1024)).toFixed(2) + ' MB';
+    // Giữ nguyên bytes (req.file.size đã là số)
+    const sizeInBytes = req.file.size; 
     const fileUrl = `/uploads/${req.file.filename}`;
 
     // Kiểm tra xem file này đã tồn tại trong cùng 1 folder chưa (để tạo version mới)
@@ -33,7 +34,7 @@ const uploadDocument = async (req, res) => {
       const newVersionNum = existingDoc.versions.length + 1;
       existingDoc.versions.push({ version: newVersionNum, url: fileUrl });
       existingDoc.url = fileUrl; // Cập nhật link mới nhất
-      existingDoc.size = sizeInMB;
+      existingDoc.size = sizeInBytes;
       await existingDoc.save();
       return res.status(200).json({ message: 'New version uploaded!', document: existingDoc });
     }
@@ -42,7 +43,7 @@ const uploadDocument = async (req, res) => {
     const newDoc = new Document({
       name: req.file.originalname,
       type,
-      size: sizeInMB,
+      size: sizeInBytes,
       url: fileUrl,
       uploader: req.user.id,
       scope: scope || 'my',
