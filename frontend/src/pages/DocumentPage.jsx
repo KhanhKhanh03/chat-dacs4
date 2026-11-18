@@ -11,15 +11,21 @@ import { useAuth } from '../contexts/AuthContext';
 import axiosClient from '../api/axiosClient';
 const getFileInfo = (type) => {
   const config = {
-    pdf: { icon: FileText, color: 'bg-red-50 text-red-500', label: 'PDF' },
-    doc: { icon: FileText, color: 'bg-blue-50 text-blue-600', label: 'DOC' },
-    img: { icon: FileImage, color: 'bg-purple-50 text-purple-600', label: 'IMAGE' },
-    excel: { icon: FileSpreadsheet, color: 'bg-green-50 text-green-600', label: 'EXCEL' },
-    other: { icon: File, color: 'bg-gray-100 text-gray-500', label: 'FILE' },
+    pdf: { icon: FileText, color: 'text-red-500', bg: 'bg-red-50', label: 'PDF' },
+    doc: { icon: FileText, color: 'text-blue-600', bg: 'bg-blue-50', label: 'DOC' },
+    img: { icon: FileImage, color: 'text-purple-600', bg: 'bg-purple-50', label: 'IMAGE' },
+    excel: { icon: FileSpreadsheet, color: 'text-green-600', bg: 'bg-green-50', label: 'EXCEL' },
+    other: { icon: File, color: 'text-gray-500', bg: 'bg-gray-100', label: 'FILE' },
   };
   return config[type] || config.other;
 };
-
+const formatFileSize = (size) => {
+  const bytes = Number(size);
+  if (!Number.isFinite(bytes) || bytes <= 0) return '0 B';
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+};
 export default function DocumentPage() {
   const { user } = useAuth();
   const [activeTab, setActiveTab] = useState('my'); // my, shared, department, starred, trash
@@ -358,23 +364,48 @@ export default function DocumentPage() {
           if (viewMode === 'grid') {
             return (
               <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-4">
-                {displayedFiles.map(file => {
+                                {displayedFiles.map(file => {
                   const fileInfo = getFileInfo(file.type);
                   const Icon = fileInfo.icon;
                   const isStarred = file.starredBy?.includes(user?._id);
+                  // Điều kiện để được xóa: là chủ file, hoặc là admin, hoặc đang ở thùng rác
+                  const canDelete = file.uploader?._id === user?._id || user?.role === 'admin' || activeTab === 'trash';
+
                   return (
                     <Card key={file._id} hoverable className="rounded-xl border-[#E5EAE6] overflow-hidden group shadow-[0_1px_3px_rgba(20,40,28,0.04)] hover:shadow-[0_8px_22px_rgba(20,40,28,0.08)] transition-shadow" bodyStyle={{ padding: 0 }} onClick={() => setSelectedFile(file)}>
-                      <div className={`h-32 flex items-center justify-center ${fileInfo.color.replace('text-','bg-').replace('50','100/50')}`}>
-                        <Icon size={40} className={fileInfo.color.split(' ')[1]} />
-                      </div>
+                      
+                      {/* NẾU LÀ ẢNH: Hiển thị thumbnail thay vì icon nền đỏ */}
+                      {file.type === 'img' ? (
+                        <div className="h-32 w-full bg-gray-100 overflow-hidden relative">
+                          <img src={`http://localhost:5000${file.url}`} alt={file.name} className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300" />
+                        </div>
+                                            ) : (
+                        <div className={`h-32 flex items-center justify-center ${fileInfo.bg}`}>
+                          <Icon size={40} className={fileInfo.color} />
+                        </div>
+                      )}
+
                       <div className="p-4 relative">
                         <h3 className="font-semibold text-sm text-[#29382F] truncate pr-6" title={file.name}>{file.name}</h3>
-                        <p className="text-xs text-[#7A857E] mt-1">{file.size} • {dayjs(file.createdAt).format('MMM DD')}</p>
+                        {/* Dùng hàm formatFileSize để hiện KB, MB thay vì số thô */}
+                        <p className="text-xs text-[#7A857E] mt-1">{formatFileSize(file.size)} • {dayjs(file.createdAt).format('MMM DD')}</p>
                         
                         {/* Action buttons hover */}
-                        <div className="absolute top-4 right-4 opacity-0 group-hover:opacity-100 transition-opacity flex flex-col gap-1 bg-white/90 p-1 rounded-lg backdrop-blur">
+                        <div className="absolute top-4 right-4 opacity-0 group-hover:opacity-100 transition-opacity flex flex-col gap-1 bg-white/90 p-1 rounded-lg backdrop-blur shadow-sm">
                           <button onClick={(e) => handleToggleStar(e, file._id)} className={`p-1.5 rounded-md hover:bg-gray-100 ${isStarred ? 'text-yellow-500' : 'text-gray-400'}`}><Star size={14} fill={isStarred ? "currentColor" : "none"}/></button>
-                          <button onClick={(e) => { e.stopPropagation(); setPreviewFile(file); }} className="p-1.5 rounded-md hover:bg-gray-100 text-gray-400"><Eye size={14}/></button>
+                          <button onClick={(e) => { e.stopPropagation(); setPreviewFile(file); }} className="p-1.5 rounded-md hover:bg-gray-100 text-gray-500"><Eye size={14}/></button>
+                          
+                          {/* Nút Xóa có điều kiện */}
+                          {canDelete && (
+                            activeTab === 'trash' ? (
+                              <>
+                                <button onClick={(e) => handleTrash(e, file._id)} className="p-1.5 rounded-md hover:bg-green-100 text-green-600"><RotateCcw size={14}/></button>
+                                <button onClick={(e) => handleDeletePermanent(e, file._id)} className="p-1.5 rounded-md hover:bg-red-100 text-red-600"><Trash2 size={14}/></button>
+                              </>
+                            ) : (
+                              <button onClick={(e) => handleTrash(e, file._id)} className="p-1.5 rounded-md hover:bg-red-100 text-red-600"><Trash2 size={14}/></button>
+                            )
+                          )}
                         </div>
                       </div>
                     </Card>
@@ -395,29 +426,40 @@ export default function DocumentPage() {
                   <div className="col-span-2 text-right">Actions</div>
               </div>
               <div className="divide-y divide-[#EEF1EF]">
-                  {displayedFiles.map(file => {
+                                    {displayedFiles.map(file => {
                     const fileInfo = getFileInfo(file.type);
                     const Icon = fileInfo.icon;
                     const isStarred = file.starredBy?.includes(user?._id);
+                    // Điều kiện để được xóa
+                    const canDelete = file.uploader?._id === user?._id || user?.role === 'admin' || activeTab === 'trash';
+
                     return (
                       <div key={file._id} onClick={() => setSelectedFile(file)} className="grid grid-cols-1 md:grid-cols-12 gap-4 items-center px-6 py-4 hover:bg-[#F7FAF8] cursor-pointer transition-colors">
-                        <div className="col-span-5 flex items-center gap-3">
-                          <div className={`p-2 rounded-lg ${fileInfo.color}`}><Icon size={18}/></div>
+                                                <div className="col-span-5 flex items-center gap-3">
+                          <div className={`p-2 rounded-lg ${fileInfo.bg} ${fileInfo.color}`}>
+                            <Icon size={18}/>
+                          </div>
                           <span className="font-semibold text-sm text-[#29382F] truncate">{file.name}</span>
                         </div>
                         <div className="col-span-2 text-sm text-gray-600 font-medium">{file.uploader?.fullName}</div>
                         <div className="col-span-2 text-sm text-gray-500">{dayjs(file.createdAt).format('MMM DD, YYYY')}</div>
-                        <div className="col-span-1 text-sm text-gray-500">{file.size}</div>
+                        {/* Format lại Size */}
+                        <div className="col-span-1 text-sm text-gray-500">{formatFileSize(file.size)}</div>
+                        
                         <div className="col-span-2 flex justify-end gap-2" onClick={e => e.stopPropagation()}>
                           <button onClick={(e) => handleToggleStar(e, file._id)} className={`p-2 rounded-lg hover:bg-gray-200 ${isStarred ? 'text-yellow-500' : 'text-gray-400'}`}><Star size={16} fill={isStarred ? "currentColor" : "none"}/></button>
                           <button onClick={() => setPreviewFile(file)} className="p-2 rounded-lg hover:bg-gray-200 text-gray-500"><Eye size={16}/></button>
-                          {activeTab === 'trash' ? (
-                            <>
-                              <button onClick={(e) => handleTrash(e, file._id)} className="p-2 rounded-lg hover:bg-green-100 text-green-600"><RotateCcw size={16}/></button>
-                              <button onClick={(e) => handleDeletePermanent(e, file._id)} className="p-2 rounded-lg hover:bg-red-100 text-red-600"><Trash2 size={16}/></button>
-                            </>
-                          ) : (
-                            <button onClick={(e) => handleTrash(e, file._id)} className="p-2 rounded-lg hover:bg-red-100 text-red-600"><Trash2 size={16}/></button>
+                          
+                          {/* Ẩn/Hiện nút Xóa thông minh */}
+                          {canDelete && (
+                            activeTab === 'trash' ? (
+                              <>
+                                <button onClick={(e) => handleTrash(e, file._id)} className="p-2 rounded-lg hover:bg-green-100 text-green-600"><RotateCcw size={16}/></button>
+                                <button onClick={(e) => handleDeletePermanent(e, file._id)} className="p-2 rounded-lg hover:bg-red-100 text-red-600"><Trash2 size={16}/></button>
+                              </>
+                            ) : (
+                              <button onClick={(e) => handleTrash(e, file._id)} className="p-2 rounded-lg hover:bg-red-100 text-red-600"><Trash2 size={16}/></button>
+                            )
                           )}
                         </div>
                       </div>
@@ -452,7 +494,9 @@ export default function DocumentPage() {
         {selectedFile && (
           <div className="pt-2">
              <div className="flex items-center gap-3 bg-[#F6F8F6] p-4 rounded-xl border border-[#E8EDE9] mb-6">
-                <div className={`p-3 rounded-xl ${getFileInfo(selectedFile.type).color}`}><FileText size={24}/></div>
+                <div className={`p-3 rounded-xl ${getFileInfo(selectedFile.type).bg} ${getFileInfo(selectedFile.type).color}`}>
+                  <FileText size={24}/>
+                </div>
                 <div className="min-w-0">
                   <h3 className="font-bold text-black truncate">{selectedFile.name}</h3>
                   <p className="text-xs text-gray-500">{selectedFile.size} • v{selectedFile.versions?.length || 1}.0</p>
