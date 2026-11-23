@@ -24,7 +24,8 @@ router.get('/admins', authenticate, userController.getAdmins);
  */
 
 router.use(authenticate);
-
+// Thêm dòng này để lấy danh sách nhân viên cơ bản cho mọi user
+router.get('/basic-list', userController.getBasicUsersList);
 // ============================================================
 // 1. PROFILE CỦA CHÍNH MÌNH
 // ============================================================

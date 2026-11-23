@@ -73,11 +73,12 @@ export default function DocumentPage() {
   useEffect(() => { fetchFiles(); }, [activeTab, searchText, sortBy]);
     
   // Hàm mở Modal Share và lấy danh sách nhân viên thật
+    // Hàm mở Modal Share và lấy danh sách nhân viên thật
   const openShareModal = async () => {
     setIsShareOpen(true);
     try {
-      // Gọi API thật lấy danh sách nhân viên từ Backend
-      const res = await axiosClient.get('/admin/users');
+      // Đổi thành API dành cho mọi nhân viên
+      const res = await axiosClient.get('/users/basic-list'); // <-- Đã sửa
       
       // Lọc bỏ tài khoản đang đăng nhập ra khỏi danh sách (không tự share cho chính mình)
       const filteredUsers = res.data.filter(u => u._id !== user?._id);

@@ -14,7 +14,7 @@ const documentRoutes = require('./routes/documentRoutes');
 const chatRoutes = require('./routes/chatRoutes');
 const userRoutes = require('./routes/userRoutes');
 const departmentRoutes = require('./routes/departmentRoutes');
-
+const eventRoutes = require('./routes/eventRoutes'); 
 // ================= IMPORT SOCKET =================
 const initChatSocket = require('./socket/chatSocket');
 
@@ -86,7 +86,7 @@ app.use('/api/announcements', announcementRoutes);
 
 // Sử dụng Routes Tài liệu (Documents)
 app.use('/api/documents', documentRoutes);
-
+app.use('/api/events', eventRoutes);
 // ================= XỬ LÝ LỖI TOÀN CỤC =================
 // Nếu gọi sai đường dẫn API
 app.use((req, res, next) => {
@@ -98,7 +98,6 @@ app.use((err, req, res, next) => {
   console.error('❌ Lỗi Server:', err.stack);
   res.status(500).json({ message: 'Đã xảy ra lỗi trên server!', error: err.message });
 });
-
 // ================= KHỞI ĐỘNG SERVER =================
 const PORT = process.env.PORT || 5000;
 server.listen(PORT, () => {
@@ -107,5 +106,6 @@ server.listen(PORT, () => {
   console.log(`👉 Link API Admin: http://localhost:${PORT}/api/admin/users`);
   console.log(`👉 Link API Chat: http://localhost:${PORT}/api/chat/conversations`);
   console.log(`👉 Link API Tasks: http://localhost:${PORT}/api/tasks`);
+  console.log(`👉 Link API Events: http://localhost:${PORT}/api/events`);
   console.log(`🔌 Socket.IO đang lắng nghe tại: ws://localhost:${PORT}`);
 });
