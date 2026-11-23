@@ -6,12 +6,11 @@ import {
 import { 
   HistoryOutlined, ReloadOutlined, InfoCircleOutlined, SearchOutlined 
 } from '@ant-design/icons';
-import axios from 'axios';
+import axiosClient from '../../api/axiosClient';
 import dayjs from 'dayjs';
 
 const { Option } = Select;
 const { RangePicker } = DatePicker;
-const API_URL = 'http://localhost:5000/api/admin';
 
 // Cấu hình màu sắc cho từng loại Hành Động
 const ACTION_COLORS = {
@@ -50,15 +49,15 @@ export default function ActivityLogTab() {
     setLoading(true);
     try {
       const [logRes, userRes, deptRes] = await Promise.all([
-        axios.get(`${API_URL}/logs`),
-        axios.get(`${API_URL}/users`),
-        axios.get(`${API_URL}/departments`)
+        axiosClient.get('/admin/logs'),
+        axiosClient.get('/admin/users'),
+        axiosClient.get('/admin/departments')
       ]);
       setLogs(logRes.data);
       setUsers(userRes.data);
       setDepartments(deptRes.data);
     } catch (err) {
-      message.error('Error loading data');
+      message.error(err.response?.data?.message || 'Error loading data');
     }
     setLoading(false);
   };
@@ -66,6 +65,12 @@ export default function ActivityLogTab() {
   useEffect(() => {
     fetchData();
   }, []);
+
+  // Hàm xử lý URL ảnh
+  const getImageUrl = (url) => {
+    if (!url || url === 'none') return null;
+    return url.startsWith('data:') ? url : `http://localhost:5000${url}`;
+  };
 
   // Lấy danh sách các Action duy nhất để làm bộ lọc
   const uniqueActions = useMemo(() => {
@@ -112,7 +117,7 @@ export default function ActivityLogTab() {
       render: (_, r) => (
         <div className="flex items-center gap-3">
           {r.userId?.avatar && r.userId.avatar !== 'none' ? (
-            <Avatar src={r.userId.avatar} size="small" />
+            <Avatar src={getImageUrl(r.userId.avatar)} size="small" />
           ) : (
             <Avatar size="small" className="bg-gray-300 text-black font-bold">
               {r.userId?.fullName?.charAt(0) || 'S'}

@@ -7,12 +7,11 @@ import {
   PlusOutlined, EditOutlined, UserSwitchOutlined, TeamOutlined, 
   DeleteOutlined, FileExcelOutlined, SearchOutlined 
 } from '@ant-design/icons';
-import axios from 'axios';
+import axiosClient from '../../api/axiosClient';
 import dayjs from 'dayjs';
 import * as XLSX from 'xlsx';
 
 const { Option } = Select;
-const API_URL = 'http://localhost:5000/api/admin';
 
 export default function DepartmentManagementTab() {
   const [departments, setDepartments] = useState([]);
@@ -32,13 +31,13 @@ export default function DepartmentManagementTab() {
   const fetchData = async () => {
     try {
       const [dRes, uRes] = await Promise.all([
-        axios.get(`${API_URL}/departments`),
-        axios.get(`${API_URL}/users`)
+        axiosClient.get('/admin/departments'),
+        axiosClient.get('/admin/users')
       ]);
       setDepartments(dRes.data);
       setUsers(uRes.data);
     } catch (err) {
-      message.error('Error loading data from server');
+      message.error(err.response?.data?.message || 'Error loading data from server');
     }
   };
 
@@ -59,8 +58,6 @@ export default function DepartmentManagementTab() {
   // Save
   const handleSave = async (values) => {
     try {
-      const config = { headers: { 'x-user-id': '6af488c31c02dfd960c13655' } };
-
       // Đảm bảo managerId rỗng được gửi là null (không bắt buộc manager)
       const payload = {
         ...values,
@@ -68,10 +65,10 @@ export default function DepartmentManagementTab() {
       };
 
       if (editingDept) {
-        await axios.put(`${API_URL}/departments/${editingDept._id}`, payload, config);
+        await axiosClient.put(`/admin/departments/${editingDept._id}`, payload);
         message.success('Department updated successfully!');
       } else {
-        await axios.post(`${API_URL}/departments`, payload, config);
+        await axiosClient.post('/admin/departments', payload);
         message.success('Department created successfully!');
       }
       setIsModalVisible(false);
@@ -84,12 +81,11 @@ export default function DepartmentManagementTab() {
   // Delete
   const handleDelete = async (id) => {
     try {
-      const config = { headers: { 'x-user-id': '6af488c31c02dfd960c13655' } };
-      await axios.delete(`${API_URL}/departments/${id}`, config);
+      await axiosClient.delete(`/admin/departments/${id}`);
       message.success('Department deleted successfully!');
       fetchData();
     } catch (err) {
-      message.error('Error deleting department');
+      message.error(err.response?.data?.message || 'Error deleting department');
     }
   };
 
@@ -119,7 +115,7 @@ export default function DepartmentManagementTab() {
   // === BỘ LỌC TÌM KIẾM ===
   const filteredDepartments = departments.filter(d => 
     d.name.toLowerCase().includes(searchText.toLowerCase()) || 
-    d.code.toLowerCase().includes(searchText.toLowerCase())
+    (d.code && d.code.toLowerCase().includes(searchText.toLowerCase()))
   );
 
   // Table Columns

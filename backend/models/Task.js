@@ -2,33 +2,17 @@ const mongoose = require('mongoose');
 
 const taskSchema = new mongoose.Schema(
   {
-    // ==========================================
-    // THÔNG TIN CƠ BẢN
-    // ==========================================
-    title: {
-      type: String,
-      required: [true, 'Task title is required'],
-      trim: true,
-    },
-    description: {
-      type: String,
-      default: '',
-    },
+    // ===== THÔNG TIN CƠ BẢN =====
+    title: { type: String, required: [true, 'Task title is required'], trim: true },
+    description: { type: String, default: '' },
 
-    // ==========================================
-    // ĐỐI TƯỢNG ĐƯỢC GIAO
-    // ==========================================
-    // 'user'       → giao cho 1 cá nhân
-    // 'group'      → giao cho 1 group project (Conversation type = 'group')
-    // 'department' → giao cho phòng ban (Conversation type = 'company')
+    // ===== ĐỐI TƯỢNG ĐƯỢC GIAO =====
     assigneeType: {
       type: String,
       enum: ['user', 'group', 'department'],
       default: 'user',
       required: true,
     },
-    // assignee lưu _id của User hoặc Conversation tuỳ theo assigneeType
-    // refPath cho phép populate động dựa vào assigneeModel
     assignee: {
       type: mongoose.Schema.Types.ObjectId,
       refPath: 'assigneeModel',
@@ -40,18 +24,10 @@ const taskSchema = new mongoose.Schema(
       default: 'User',
     },
 
-    // ==========================================
-    // PHÒNG BAN PHỤ TRÁCH
-    // ==========================================
-    department: {
-      type: mongoose.Schema.Types.ObjectId,
-      ref: 'Department',
-      default: null,
-    },
+    // ===== PHÒNG BAN =====
+    department: { type: mongoose.Schema.Types.ObjectId, ref: 'Department', default: null },
 
-    // ==========================================
-    // TRẠNG THÁI & MỨC ĐỘ ƯU TIÊN
-    // ==========================================
+    // ===== TRẠNG THÁI & PRIORITY =====
     status: {
       type: String,
       enum: ['todo', 'in_progress', 'review', 'done'],
@@ -64,68 +40,55 @@ const taskSchema = new mongoose.Schema(
       default: 'low',
     },
 
-    // ==========================================
-    // DEADLINE
-    // ==========================================
-    deadline: {
-      type: Date,
-      required: [true, 'Deadline is required'],
-    },
+    // ===== DEADLINE =====
+    deadline: { type: Date, required: [true, 'Deadline is required'] },
+    originalDeadline: { type: Date, default: null }, // deadline gốc
+    deadlineExtendedAt: { type: Date, default: null }, // lần gia hạn gần nhất
 
-    // ==========================================
-    // FILE ĐÍNH KÈM
-    // ==========================================
-    // Mảng _id của Document
-    attachments: [
-      {
-        type: mongoose.Schema.Types.ObjectId,
-        ref: 'Document',
-      },
-    ],
-    filesCount: {
-      type: Number,
-      default: 0,
-    },
+    // ===== FILE ĐÍNH KÈM =====
+    attachments: [{ type: mongoose.Schema.Types.ObjectId, ref: 'Document' }],
+    filesCount: { type: Number, default: 0 },
 
-    // ==========================================
-    // NGƯỜI TẠO
-    // ==========================================
+    // ===== NGƯỜI TẠO =====
     createdBy: {
       type: mongoose.Schema.Types.ObjectId,
       ref: 'User',
       required: [true, 'Task must have a creator'],
     },
 
-    // ==========================================
-    // MỐC THỜI GIAN WORKFLOW
-    // ==========================================
-    // Thời điểm assignee xác nhận nhận task (todo → in_progress)
-    acceptedAt: {
-      type: Date,
+    // ===== MỐC THỜI GIAN WORKFLOW =====
+    acceptedAt: { type: Date, default: null },
+    approvedAt: { type: Date, default: null },
+    submittedAt: { type: Date, default: null },
+    reviewStartedAt: { type: Date, default: null },
+    rejectedAt: { type: Date, default: null },
+    rejectedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
+    rejectionCount: { type: Number, default: 0 },
+
+    // ===== CỜ LATE KHI Ở REVIEW =====
+    assigneeLateAtSubmission: { type: Boolean, default: false }, // nộp trễ
+    creatorLateApproval: { type: Boolean, default: false }, // creator duyệt/reject trễ
+
+    // ===== CỜ LATE KHI DONE (lưu riêng để hiển thị cả hai) =====
+    assigneeLateAtCompletion: { type: Boolean, default: false },
+    creatorLateAtCompletion: { type: Boolean, default: false },
+    doneStatus: {
+      type: String,
+      enum: ['on_time', 'assignee_late', 'creator_late', 'both_late', null],
       default: null,
     },
-    // Thời điểm creator phê duyệt done (review → done)
-    approvedAt: {
-      type: Date,
-      default: null,
-    },
+    completedAt: { type: Date, default: null },
+    approvedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
   },
-  {
-    timestamps: true, // Tự động tạo createdAt và updatedAt
-  }
+  { timestamps: true }
 );
 
-// ==========================================
-// INDEXES — tăng tốc truy vấn
-// ==========================================
+// ===== INDEXES =====
 taskSchema.index({ assignee: 1, status: 1 });
 taskSchema.index({ createdBy: 1, status: 1 });
-taskSchema.index({ status: 1, updatedAt: 1 }); // dùng cho cleanup task done > 2 tháng
+taskSchema.index({ status: 1, updatedAt: 1 });
 taskSchema.index({ deadline: 1 });
 
-// ==========================================
-// TẠO MODEL
-// ==========================================
 const Task = mongoose.model('Task', taskSchema);
 
 module.exports = Task;

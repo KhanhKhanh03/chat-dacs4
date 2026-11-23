@@ -2,8 +2,8 @@ import { useState, useEffect, useMemo, useRef } from 'react';
 import { DndContext, closestCorners, KeyboardSensor, PointerSensor, useSensor, useSensors } from '@dnd-kit/core';
 import { SortableContext, arrayMove, sortableKeyboardCoordinates, verticalListSortingStrategy, useSortable } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
-import { Plus, Calendar, FileText, Layers, Search, Check, Trash2, Edit, Download, Upload } from 'lucide-react';
-import { Modal, Tag, Button, Select, message, Input, DatePicker, Form, Popconfirm } from 'antd';
+import { Plus, Calendar, FileText, Layers, Search, Check, Trash2, Edit, Download, Upload, RotateCcw, Clock, X, Send } from 'lucide-react';
+import { Modal, Tag, Button, Select, message, Input, DatePicker, Form, Popconfirm, Alert } from 'antd';
 import dayjs from 'dayjs';
 import axios from 'axios';
 
@@ -26,9 +26,7 @@ axiosAuth.interceptors.request.use((config) => {
   return config;
 });
 
-// ==========================================
-// 1. COMPONENT: TASK CARD
-// ==========================================
+// ===== TASK CARD =====
 const TaskCard = ({ task, onOpenDetail }) => {
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id: task._id });
   const style = { transform: CSS.Transform.toString(transform), transition, opacity: isDragging ? 0.5 : 1, cursor: 'pointer' };
@@ -37,32 +35,97 @@ const TaskCard = ({ task, onOpenDetail }) => {
     high: 'bg-red-100 text-red-600',
     medium: 'bg-orange-100 text-orange-600',
     low: 'bg-gray-100 text-gray-600',
-    late: 'bg-purple-100 text-purple-700',
+    late: 'bg-red-100 text-red-600',
   }[task.priority] || 'bg-gray-100 text-gray-600';
 
   const assigneeLabel = task.assigneeType === 'user' ? task.assignee?.fullName || 'Unassigned' : task.assignee?.name || 'Unassigned';
   const assigneeInitial = assigneeLabel.charAt(0).toUpperCase();
 
+  const isDoneOnTime = task.status === 'done' && task.doneStatus === 'on_time';
+  const isCreatorLateInReview = task.status === 'review' && new Date() > new Date(task.deadline);
+
   return (
     <div ref={setNodeRef} style={style} {...attributes} {...listeners} onClick={() => onOpenDetail(task)}
       className={`bg-white p-4 rounded-xl shadow-sm border border-gray-200 hover:shadow-md transition-shadow mb-3 relative group ${isDragging ? 'z-50 ring-2 ring-black' : ''}`}>
-      <div className="mb-2 flex items-center gap-2">
-        <span className={`text-[10px] font-black px-2.5 py-1 rounded-md uppercase tracking-wider ${priorityColor}`}>{task.priority}</span>
-        <span className="text-[10px] font-bold text-gray-400 uppercase">{task.status.replace('_', ' ')}</span>
+      
+      <div className="mb-2 flex flex-wrap items-center gap-2">
+        {/* Done đúng hạn -> Hiện DONE, ngược lại hiện Priority */}
+        {isDoneOnTime ? (
+          <span className="text-[10px] font-black px-2.5 py-1 rounded-md uppercase tracking-wider bg-green-100 text-green-700">
+            Done
+          </span>
+        ) : (
+          <span className={`text-[10px] font-black px-2.5 py-1 rounded-md uppercase tracking-wider ${priorityColor}`}>
+            {task.priority}
+          </span>
+        )}
+
+        {/* Text trạng thái (REVIEW / IN PROGRESS / TODO) — Ẩn nếu Done */}
+        {task.status !== 'done' && (
+          <span className="text-[10px] font-bold text-gray-400 uppercase">{task.status.replace('_', ' ')}</span>
+        )}
+
+        {/* Tags Late */}
+        {task.status === 'done' ? (
+          <>
+            {task.assigneeLateAtCompletion && (
+              <span className="text-[10px] font-black px-2.5 py-1 rounded-md uppercase tracking-wider bg-red-100 text-red-600">
+                Late (Assignee)
+              </span>
+            )}
+            {task.creatorLateAtCompletion && (
+              <span className="text-[10px] font-black px-2.5 py-1 rounded-md uppercase tracking-wider bg-purple-100 text-purple-700">
+                Creator Late
+              </span>
+            )}
+          </>
+        ) : (
+          <>
+            {isCreatorLateInReview && (
+               <span className="text-[10px] font-black px-2.5 py-1 rounded-md uppercase tracking-wider bg-purple-100 text-purple-700">
+                 Late (Creator)
+               </span>
+            )}
+            {task.assigneeLateAtSubmission && (
+               <span className="text-[10px] font-black px-2.5 py-1 rounded-md uppercase tracking-wider bg-red-100 text-red-600">
+                 Late (Assignee)
+               </span>
+            )}
+          </>
+        )}
       </div>
+
       <h4 className="font-bold text-sm text-black mb-3 leading-snug line-clamp-2">{task.title}</h4>
-      <div className="flex items-center gap-3 mb-4 text-[11px] font-semibold text-gray-500">
+      <div className="flex items-center gap-3 mb-2 text-[11px] font-semibold text-gray-500">
         <div className="flex items-center gap-1 bg-brand-gray px-2 py-1 rounded-md">
           <Layers className="w-3 h-3" /><span className="truncate max-w-[80px]">{assigneeLabel}</span>
         </div>
         <div className="flex items-center gap-1"><FileText className="w-3 h-3" /><span>{task.filesCount || 0} files</span></div>
       </div>
+      
+      {task.status === 'review' && task.submittedAt && (
+        <div className="flex items-center gap-1 text-[10px] font-bold text-gray-400 mb-2">
+          <Clock className="w-3 h-3" /><span>Submitted: {dayjs(task.submittedAt).format('DD MMM HH:mm')}</span>
+        </div>
+      )}
+      
       <div className="flex justify-between items-center mt-auto pt-3 border-t border-gray-100">
         <div className="flex items-center gap-1.5 text-[11px] text-gray-500 font-bold">
           <Calendar className="w-3.5 h-3.5" /><span>{dayjs(task.deadline).format('DD MMM')}</span>
         </div>
+        {/* AVATAR THẬT CỦA USER */}
         <div className="flex items-center gap-1.5 bg-brand-gray pl-1 pr-2 py-1 rounded-full border border-gray-200">
-          <div className="w-5 h-5 rounded-full bg-black text-brand-mint flex items-center justify-center text-[9px] font-bold">{assigneeInitial}</div>
+          {task.assignee?.avatar && task.assignee.avatar !== 'none' ? (
+            <img 
+              src={task.assignee.avatar} 
+              alt={assigneeInitial} 
+              className="w-5 h-5 rounded-full object-cover border border-gray-300" 
+            />
+          ) : (
+            <div className="w-5 h-5 rounded-full bg-black text-brand-mint flex items-center justify-center text-[9px] font-bold">
+              {assigneeInitial}
+            </div>
+          )}
           <span className="text-[10px] font-bold text-black max-w-[60px] truncate">{assigneeLabel.split(' ').pop()}</span>
         </div>
       </div>
@@ -70,9 +133,7 @@ const TaskCard = ({ task, onOpenDetail }) => {
   );
 };
 
-// ==========================================
-// 2. COMPONENT: KANBAN COLUMN
-// ==========================================
+// ===== KANBAN COLUMN =====
 const KanbanColumn = ({ id, title, tasks, color, onOpenDetail, filter, onFilterChange }) => {
   const { setNodeRef } = useSortable({ id, data: { type: 'column' } });
   return (
@@ -103,9 +164,7 @@ const KanbanColumn = ({ id, title, tasks, color, onOpenDetail, filter, onFilterC
   );
 };
 
-// ==========================================
-// 3. MAIN PAGE: TASK PAGE
-// ==========================================
+// ===== MAIN PAGE =====
 export default function TaskPage() {
   const [tasks, setTasks] = useState([]);
   const [isClient, setIsClient] = useState(false);
@@ -117,7 +176,13 @@ export default function TaskPage() {
   const [isDetailOpen, setIsDetailOpen] = useState(false);
   const [isCreateOpen, setIsCreateOpen] = useState(false);
   const [isEditOpen, setIsEditOpen] = useState(false);
+  const [isRejectOpen, setIsRejectOpen] = useState(false);
+  const [rejectDeadline, setRejectDeadline] = useState(null);
   const [assigneeOptions, setAssigneeOptions] = useState({ users: [], groups: [], departments: [] });
+
+  // File chờ gửi
+  const [pendingFiles, setPendingFiles] = useState([]);
+  const [isSubmitting, setIsSubmitting] = useState(false);
 
   const [form] = Form.useForm();
   const [editForm] = Form.useForm();
@@ -127,7 +192,7 @@ export default function TaskPage() {
   const currentUserId = currentUser?._id;
   const currentUserRole = currentUser?.role;
 
-  // ============ FETCH DATA ============
+  // ===== FETCH =====
   useEffect(() => {
     setIsClient(true);
     fetchTasks();
@@ -148,7 +213,7 @@ export default function TaskPage() {
     } catch (err) { console.error(err); }
   };
 
-  // ============ DND SENSORS ============
+  // ===== DND =====
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 5 } }),
     useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates })
@@ -182,7 +247,7 @@ export default function TaskPage() {
     if (oldIndex !== newIndex && newIndex !== -1) setTasks((prev) => arrayMove(prev, oldIndex, newIndex));
   };
 
-  // ============ SEARCH + SORT + FILTER ============
+  // ===== SEARCH + SORT =====
   const filteredSorted = useMemo(() => {
     let list = [...tasks];
     if (searchText.trim()) {
@@ -202,13 +267,26 @@ export default function TaskPage() {
     let list = filteredSorted.filter((t) => t.status === colId);
     const f = columnFilters[colId];
     const priorityRank = { late: 0, high: 1, medium: 2, low: 3 };
-    if (f === 'priority') list = [...list].sort((a, b) => priorityRank[a.priority] - priorityRank[b.priority]);
-    else if (f === 'newest') list = [...list].sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
-    else if (f === 'oldest') list = [...list].sort((a, b) => new Date(a.createdAt) - new Date(b.createdAt));
+    
+    if (f === 'priority') {
+      list = [...list].sort((a, b) => priorityRank[a.priority] - priorityRank[b.priority]);
+    } else if (f === 'newest') {
+      if (colId === 'done') {
+        list = [...list].sort((a, b) => new Date(b.completedAt || 0) - new Date(a.completedAt || 0));
+      } else {
+        list = [...list].sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
+      }
+    } else if (f === 'oldest') {
+      if (colId === 'done') {
+        list = [...list].sort((a, b) => new Date(a.completedAt || 0) - new Date(b.completedAt || 0));
+      } else {
+        list = [...list].sort((a, b) => new Date(a.createdAt) - new Date(b.createdAt));
+      }
+    }
     return list;
   };
 
-  // ============ PROGRESS (Chỉ tính task user được giao) ============
+  // ===== PROGRESS =====
   const progress = useMemo(() => {
     if (!currentUserId) return 0;
     const myAssignedTasks = tasks.filter((t) => {
@@ -225,7 +303,7 @@ export default function TaskPage() {
     return Math.round((sum / myAssignedTasks.length) * 100);
   }, [tasks, currentUserId]);
 
-  // ============ CREATE ============
+  // ===== CREATE =====
   const openCreate = () => { form.resetFields(); setIsCreateOpen(true); };
 
   const handleCreate = async (values) => {
@@ -245,7 +323,7 @@ export default function TaskPage() {
     return [];
   };
 
-  // ============ EDIT ============
+  // ===== EDIT =====
   const openEdit = (task) => {
     editForm.setFieldsValue({ title: task.title, description: task.description, deadline: dayjs(task.deadline) });
     setSelectedTask(task);
@@ -263,7 +341,7 @@ export default function TaskPage() {
     } catch (err) { message.error(err.response?.data?.message || 'Update failed'); }
   };
 
-  // ============ ACCEPT (assignee) ============
+  // ===== ACCEPT =====
   const handleAccept = async (task) => {
     try {
       await axiosAuth.patch(`/tasks/${task._id}/accept`);
@@ -273,26 +351,62 @@ export default function TaskPage() {
     } catch (err) { message.error(err.response?.data?.message || 'Failed to accept task'); }
   };
 
-  // ============ UPLOAD (assignee) ============
+  // ===== UPLOAD — CHỌN FILE (CHƯA GỬI) =====
   const handleUploadClick = () => fileInputRef.current?.click();
 
-  const handleFilesSelected = async (e) => {
+  const handleFilesSelected = (e) => {
     const files = e.target.files;
-    if (!files?.length || !selectedTask) return;
+    if (!files?.length) return;
+    const newFiles = Array.from(files).filter(
+      (f) => !pendingFiles.some((p) => p.name === f.name && p.size === f.size)
+    );
+    if (!newFiles.length) {
+      message.warning('These files are already in the pending list');
+    } else {
+      setPendingFiles((prev) => [...prev, ...newFiles]);
+    }
+    e.target.value = '';
+  };
+
+  const handleRemovePendingFile = (index) => {
+    setPendingFiles((prev) => prev.filter((_, i) => i !== index));
+  };
+
+  // ===== GỬI FILE → UPLOAD + CHUYỂN REVIEW =====
+  const handleSubmitFiles = async () => {
+    if (!selectedTask || pendingFiles.length === 0) return;
+    setIsSubmitting(true);
     const fd = new FormData();
-    Array.from(files).forEach((f) => fd.append('files', f));
+    pendingFiles.forEach((f) => fd.append('files', f));
     try {
       await axiosAuth.post(`/tasks/${selectedTask._id}/upload`, fd, {
         headers: { 'Content-Type': 'multipart/form-data' },
       });
-      message.success('Files uploaded — task moved to Review');
-      e.target.value = '';
+      message.success('Files submitted — task moved to Review');
+      setPendingFiles([]);
       setIsDetailOpen(false);
       fetchTasks();
-    } catch (err) { message.error(err.response?.data?.message || 'Upload failed'); }
+    } catch (err) {
+      message.error(err.response?.data?.message || 'Upload failed');
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
-  // ============ APPROVE (creator) ============
+  // ===== DELETE ATTACHMENT =====
+  const handleDeleteAttachment = async (doc) => {
+    if (!selectedTask) return;
+    try {
+      await axiosAuth.delete(`/tasks/${selectedTask._id}/attachments/${doc._id}`);
+      message.success('Attachment deleted');
+      const res = await axiosAuth.get('/tasks');
+      const updated = res.data.find((t) => t._id === selectedTask._id);
+      if (updated) setSelectedTask(updated);
+      fetchTasks();
+    } catch (err) { message.error(err.response?.data?.message || 'Delete attachment failed'); }
+  };
+
+  // ===== APPROVE =====
   const handleApprove = (task) => {
     Modal.confirm({
       title: 'Approve completion?',
@@ -311,7 +425,30 @@ export default function TaskPage() {
     });
   };
 
-  // ============ DELETE ============
+  // ===== REJECT =====
+  const openReject = (task) => {
+    setSelectedTask(task);
+    setRejectDeadline(null);
+    setIsRejectOpen(true);
+  };
+
+  const handleReject = async (extendDeadline) => {
+    if (!selectedTask) return;
+    if (extendDeadline && !rejectDeadline) {
+      message.warning('Please choose a new deadline or choose "No extension"');
+      return;
+    }
+    try {
+      const body = extendDeadline ? { newDeadline: rejectDeadline.toISOString() } : {};
+      await axiosAuth.patch(`/tasks/${selectedTask._id}/reject`, body);
+      message.success(extendDeadline ? 'Task rejected — deadline extended, moved to In Progress' : 'Task rejected — moved to In Progress');
+      setIsRejectOpen(false);
+      setIsDetailOpen(false);
+      fetchTasks();
+    } catch (err) { message.error(err.response?.data?.message || 'Reject failed'); }
+  };
+
+  // ===== DELETE TASK =====
   const handleDelete = async (task) => {
     try {
       await axiosAuth.delete(`/tasks/${task._id}`);
@@ -321,7 +458,7 @@ export default function TaskPage() {
     } catch (err) { message.error(err.response?.data?.message || 'Delete failed'); }
   };
 
-  // ============ DOWNLOAD FILE ============
+  // ===== DOWNLOAD =====
   const handleDownload = async (doc) => {
     try {
       const res = await axiosAuth.get(`/tasks/documents/${doc._id}/download`, { responseType: 'blob' });
@@ -336,7 +473,7 @@ export default function TaskPage() {
     } catch (err) { message.error('Download failed'); }
   };
 
-  // ============ PHÂN QUYỀN TRÊN UI ============
+  // ===== PHÂN QUYỀN =====
   const isAdmin = currentUserRole === 'admin';
   const isCreator = (task) => {
     const creatorId = task.createdBy?._id || task.createdBy;
@@ -350,15 +487,28 @@ export default function TaskPage() {
   const isAssigneeAny = (task) => isAssigneeUser(task) || task.assigneeType !== 'user';
 
   const canEdit = (task) => (isAdmin || isCreator(task)) && task.status === 'todo';
-  const canDelete = (task) =>
-    isAdmin || (isCreator(task) && ['todo', 'in_progress', 'review'].includes(task.status));
+  const canDelete = (task) => {
+    if (task.creatorLateApproval) return false;
+    return isAdmin || (isCreator(task) && ['todo', 'in_progress', 'review'].includes(task.status));
+  };
   const canAccept = (task) => task.status === 'todo' && isAssigneeAny(task);
   const canUpload = (task) => task.status === 'in_progress' && isAssigneeAny(task);
   const canApprove = (task) => task.status === 'review' && (isAdmin || isCreator(task));
+  const canReject = (task) => task.status === 'review' && (isAdmin || isCreator(task));
+  const canDeleteAttachment = (task) => {
+    if (['review', 'done'].includes(task.status)) return false;
+    return isAdmin || isCreator(task) || isAssigneeAny(task);
+  };
 
   const handleOpenDetail = (task) => {
     setSelectedTask(task);
+    setPendingFiles([]);
     setIsDetailOpen(true);
+  };
+
+  const handleCloseDetail = () => {
+    setIsDetailOpen(false);
+    setPendingFiles([]);
   };
 
   if (!isClient) return null;
@@ -409,7 +559,7 @@ export default function TaskPage() {
         </DndContext>
       </div>
 
-      {/* ============ MODAL: CREATE ============ */}
+      {/* ===== MODAL: CREATE ===== */}
       <Modal title={<span className="text-lg font-black text-black">Create New Task</span>} open={isCreateOpen}
         onCancel={() => setIsCreateOpen(false)} onOk={() => form.submit()} okText="Create Task" cancelText="Cancel" width={640}
         okButtonProps={{ className: 'bg-black text-brand-mint font-bold h-10 border-none' }} cancelButtonProps={{ className: 'h-10 font-bold' }}>
@@ -449,7 +599,7 @@ export default function TaskPage() {
         </Form>
       </Modal>
 
-      {/* ============ MODAL: EDIT ============ */}
+      {/* ===== MODAL: EDIT ===== */}
       <Modal title={<span className="text-lg font-black text-black">Edit Task</span>} open={isEditOpen}
         onCancel={() => setIsEditOpen(false)} onOk={() => editForm.submit()} okText="Save Changes" cancelText="Cancel" width={640}
         okButtonProps={{ className: 'bg-black text-brand-mint font-bold h-10 border-none' }} cancelButtonProps={{ className: 'h-10 font-bold' }}>
@@ -470,17 +620,65 @@ export default function TaskPage() {
         </Form>
       </Modal>
 
-      {/* ============ MODAL: DETAIL ============ */}
+      {/* ===== MODAL: DETAIL ===== */}
       <Modal title={<span className="text-lg font-black text-black">Task Details</span>} open={isDetailOpen}
-        onCancel={() => setIsDetailOpen(false)} footer={[<Button key="close" onClick={() => setIsDetailOpen(false)} className="font-bold">Close</Button>]} width={680}>
+        onCancel={handleCloseDetail} footer={[<Button key="close" onClick={handleCloseDetail} className="font-bold">Close</Button>]} width={680}>
         {selectedTask && (
           <div className="mt-4 space-y-4">
-            <div>
-              <Tag color={selectedTask.priority === 'high' || selectedTask.priority === 'late' ? 'red' : selectedTask.priority === 'medium' ? 'orange' : 'default'}
-                className="font-bold uppercase mb-2">{selectedTask.priority} Priority</Tag>
-              <Tag color="blue" className="font-bold uppercase mb-2 ml-2">{selectedTask.status.replace('_', ' ')}</Tag>
-              <h2 className="text-xl font-bold text-black leading-tight">{selectedTask.title}</h2>
+            
+            {/* HIỂN THỊ NHÃN ĐỒNG BỘ VỚI TASK CARD */}
+            <div className="flex flex-wrap gap-2 mb-2">
+              {selectedTask.status === 'done' && selectedTask.doneStatus === 'on_time' ? (
+                <span className="text-[10px] font-black px-2.5 py-1 rounded-md uppercase tracking-wider bg-green-100 text-green-700">
+                  Done
+                </span>
+              ) : (
+                <span className={`text-[10px] font-black px-2.5 py-1 rounded-md uppercase tracking-wider ${
+                  selectedTask.priority === 'high' || selectedTask.priority === 'late' ? 'bg-red-100 text-red-600' : 
+                  selectedTask.priority === 'medium' ? 'bg-orange-100 text-orange-600' : 
+                  'bg-gray-100 text-gray-600'
+                }`}>
+                  {selectedTask.priority} Priority
+                </span>
+              )}
+
+              {selectedTask.status !== 'done' && (
+                <span className="text-[10px] font-black px-2.5 py-1 rounded-md uppercase tracking-wider bg-blue-100 text-blue-700">
+                  {selectedTask.status.replace('_', ' ')}
+                </span>
+              )}
+
+              {selectedTask.status === 'done' ? (
+                <>
+                  {selectedTask.assigneeLateAtCompletion && (
+                    <span className="text-[10px] font-black px-2.5 py-1 rounded-md uppercase tracking-wider bg-red-100 text-red-600">
+                      Late (Assignee)
+                    </span>
+                  )}
+                  {selectedTask.creatorLateAtCompletion && (
+                    <span className="text-[10px] font-black px-2.5 py-1 rounded-md uppercase tracking-wider bg-purple-100 text-purple-700">
+                      Creator Late
+                    </span>
+                  )}
+                </>
+              ) : (
+                <>
+                  {selectedTask.status === 'review' && new Date() > new Date(selectedTask.deadline) && (
+                    <span className="text-[10px] font-black px-2.5 py-1 rounded-md uppercase tracking-wider bg-purple-100 text-purple-700">
+                      Late (Creator)
+                    </span>
+                  )}
+                  {selectedTask.assigneeLateAtSubmission && (
+                    <span className="text-[10px] font-black px-2.5 py-1 rounded-md uppercase tracking-wider bg-red-100 text-red-600">
+                      Late (Assignee)
+                    </span>
+                  )}
+                </>
+              )}
             </div>
+
+            <h2 className="text-xl font-bold text-black leading-tight">{selectedTask.title}</h2>
+
             <p className="text-gray-600 text-sm leading-relaxed bg-brand-gray p-3 rounded-lg border border-gray-100">
               {selectedTask.description || 'No description provided.'}
             </p>
@@ -504,9 +702,35 @@ export default function TaskPage() {
                 <span className="text-gray-500 font-bold text-xs uppercase block mb-1">Due Date</span>
                 <span className="font-bold text-red-600">{dayjs(selectedTask.deadline).format('MMMM D, YYYY HH:mm')}</span>
               </div>
+              {selectedTask.submittedAt && (
+                <div>
+                  <span className="text-gray-500 font-bold text-xs uppercase block mb-1">Submitted At</span>
+                  <span className="font-bold text-black">{dayjs(selectedTask.submittedAt).format('MMMM D, YYYY HH:mm')}</span>
+                </div>
+              )}
+              {selectedTask.completedAt && (
+                <div>
+                  <span className="text-gray-500 font-bold text-xs uppercase block mb-1">Completed At</span>
+                  <span className="font-bold text-black">{dayjs(selectedTask.completedAt).format('MMMM D, YYYY HH:mm')}</span>
+                </div>
+              )}
             </div>
 
-            {/* ATTACHMENTS */}
+            {/* Thông báo late — hiển thị đầy đủ */}
+            {selectedTask.status === 'review' && selectedTask.creatorLateApproval && (
+              <Alert type="warning" showIcon message="Creator approved late — assignee is not responsible for the delay." />
+            )}
+            {selectedTask.status === 'done' && selectedTask.assigneeLateAtCompletion && selectedTask.creatorLateAtCompletion && (
+              <Alert type="error" showIcon message="Both assignee and creator were late." />
+            )}
+            {selectedTask.status === 'done' && selectedTask.assigneeLateAtCompletion && !selectedTask.creatorLateAtCompletion && (
+              <Alert type="error" showIcon message="Assignee submitted late." />
+            )}
+            {selectedTask.status === 'done' && selectedTask.creatorLateAtCompletion && !selectedTask.assigneeLateAtCompletion && (
+              <Alert type="warning" showIcon message="Creator approved late — assignee submitted on time." />
+            )}
+
+            {/* ATTACHMENTS ĐÃ LƯU */}
             {selectedTask.attachments?.length > 0 && (
               <div>
                 <span className="text-gray-500 font-bold text-xs uppercase block mb-2">Attachments ({selectedTask.attachments.length})</span>
@@ -518,9 +742,53 @@ export default function TaskPage() {
                         <span className="text-sm font-bold text-black truncate">{doc.name}</span>
                         <span className="text-xs text-gray-500 flex-shrink-0">{doc.size ? `(${(doc.size / 1024).toFixed(1)} KB)` : ''}</span>
                       </div>
-                      <Button size="small" icon={<Download className="w-4 h-4" />} onClick={() => handleDownload(doc)} className="font-bold">Download</Button>
+                      <div className="flex items-center gap-1">
+                        <Button size="small" icon={<Download className="w-4 h-4" />} onClick={() => handleDownload(doc)} className="font-bold">Download</Button>
+                        {canDeleteAttachment(selectedTask) && (
+                          <Popconfirm title="Delete this attachment?" onConfirm={() => handleDeleteAttachment(doc)} okText="Delete" cancelText="Cancel"
+                            okButtonProps={{ danger: true }} cancelButtonProps={{ className: 'font-bold' }}>
+                            <Button size="small" danger icon={<X className="w-4 h-4" />} className="font-bold">Delete</Button>
+                          </Popconfirm>
+                        )}
+                      </div>
                     </div>
                   ))}
+                </div>
+              </div>
+            )}
+
+            {/* FILE CHỜ GỬI */}
+            {canUpload(selectedTask) && (
+              <div>
+                <span className="text-gray-500 font-bold text-xs uppercase block mb-2">
+                  Files to Submit ({pendingFiles.length})
+                </span>
+                {pendingFiles.length > 0 ? (
+                  <div className="space-y-2 mb-3">
+                    {pendingFiles.map((f, idx) => (
+                      <div key={`${f.name}-${idx}`} className="flex items-center justify-between bg-blue-50 p-2 rounded-lg border border-blue-200">
+                        <div className="flex items-center gap-2 min-w-0">
+                          <FileText className="w-4 h-4 text-blue-500 flex-shrink-0" />
+                          <span className="text-sm font-bold text-black truncate">{f.name}</span>
+                          <span className="text-xs text-gray-500 flex-shrink-0">({(f.size / 1024).toFixed(1)} KB)</span>
+                        </div>
+                        <Button size="small" danger icon={<X className="w-4 h-4" />} onClick={() => handleRemovePendingFile(idx)} className="font-bold">Remove</Button>
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <p className="text-xs text-gray-400 italic mb-3">No files selected yet. Click "Choose Files" to add.</p>
+                )}
+                <div className="flex flex-wrap gap-2">
+                  <input ref={fileInputRef} type="file" multiple className="hidden" onChange={handleFilesSelected} />
+                  <Button icon={<Upload className="w-4 h-4" />} onClick={handleUploadClick} className="font-bold">
+                    Choose Files
+                  </Button>
+                  <Button type="primary" icon={<Send className="w-4 h-4" />} onClick={handleSubmitFiles}
+                    disabled={pendingFiles.length === 0 || isSubmitting} loading={isSubmitting}
+                    className="bg-blue-600 text-white font-bold border-none">
+                    {isSubmitting ? 'Submitting...' : 'Submit Files'}
+                  </Button>
                 </div>
               </div>
             )}
@@ -531,12 +799,9 @@ export default function TaskPage() {
                 <Button type="primary" icon={<Check className="w-4 h-4" />} onClick={() => handleAccept(selectedTask)}
                   className="bg-black text-brand-mint font-bold border-none">Accept Task</Button>
               )}
-              {canUpload(selectedTask) && (
-                <>
-                  <input ref={fileInputRef} type="file" multiple className="hidden" onChange={handleFilesSelected} />
-                  <Button type="primary" icon={<Upload className="w-4 h-4" />} onClick={handleUploadClick}
-                    className="bg-blue-600 text-white font-bold border-none">Upload Files</Button>
-                </>
+              {canReject(selectedTask) && (
+                <Button type="primary" icon={<RotateCcw className="w-4 h-4" />} onClick={() => openReject(selectedTask)}
+                  className="bg-orange-600 text-white font-bold border-none">Reject & Move Back</Button>
               )}
               {canApprove(selectedTask) && (
                 <Button type="primary" icon={<Check className="w-4 h-4" />} onClick={() => handleApprove(selectedTask)}
@@ -555,6 +820,29 @@ export default function TaskPage() {
             </div>
           </div>
         )}
+      </Modal>
+
+      {/* ===== MODAL: REJECT ===== */}
+      <Modal title={<span className="text-lg font-black text-black">Reject Task</span>} open={isRejectOpen}
+        onCancel={() => setIsRejectOpen(false)} footer={null} width={520}>
+        <div className="mt-4 space-y-4">
+          <Alert type="warning" showIcon
+            message="This task will be moved back to In Progress."
+            description="You can optionally extend the deadline for the assignee. If you don't extend and you are late, the system will mark 'Creator Late Approval' instead of blaming the assignee." />
+          <div>
+            <label className="font-bold text-sm block mb-2">Extend deadline? (optional)</label>
+            <DatePicker showTime className="w-full h-10 rounded-lg" value={rejectDeadline} onChange={setRejectDeadline}
+              disabledDate={(d) => d && d < dayjs().startOf('day')} placeholder="Choose new deadline or leave empty" />
+          </div>
+          <div className="flex justify-end gap-2 pt-2">
+            <Button onClick={() => setIsRejectOpen(false)} className="font-bold">Cancel</Button>
+            <Button onClick={() => handleReject(false)} className="font-bold">No Extension</Button>
+            <Button type="primary" onClick={() => handleReject(true)} className="bg-orange-600 text-white font-bold border-none"
+              disabled={!rejectDeadline}>
+              Extend & Reject
+            </Button>
+          </div>
+        </div>
       </Modal>
     </div>
   );

@@ -1,6 +1,5 @@
 const express = require('express');
 const router = express.Router();
-const mongoose = require('mongoose');
 const multer = require('multer');
 
 const Task = require('../models/Task');
@@ -12,9 +11,7 @@ const { calcPriority } = require('../utils/taskPriority');
 
 const upload = multer({ storage: multer.memoryStorage() });
 
-// ==========================================
-// MIDDLEWARE: XÁC THỰC
-// ==========================================
+// ===== AUTH =====
 const auth = async (req, res, next) => {
   try {
     const userId = req.headers['x-user-id'];
@@ -28,9 +25,7 @@ const auth = async (req, res, next) => {
   }
 };
 
-// ==========================================
-// HELPER: LẤY ID AN TOÀN
-// ==========================================
+// ===== HELPERS =====
 const safeId = (obj) => {
   if (!obj) return null;
   if (typeof obj === 'string') return obj;
@@ -42,53 +37,88 @@ const safeId = (obj) => {
   return null;
 };
 
-// ==========================================
-// HELPER: CẬP NHẬT PRIORITY THEO DEADLINE
-// ==========================================
 const refreshPriorities = async () => {
   const tasks = await Task.find({ status: { $ne: 'done' } }).select('_id deadline priority status updatedAt');
   const bulk = tasks
     .map((t) => {
       const p = calcPriority(t.deadline, t.status, t.updatedAt);
-      if (p !== t.priority) {
-        return { updateOne: { filter: { _id: t._id }, update: { priority: p } } };
-      }
+      if (p !== t.priority) return { updateOne: { filter: { _id: t._id }, update: { priority: p } } };
       return null;
     })
     .filter(Boolean);
   if (bulk.length) await Task.bulkWrite(bulk);
 };
 
-// ==========================================
-// HELPER: XÓA TASK DONE QUÁ 2 THÁNG
-// ==========================================
 const cleanupOldDoneTasks = async () => {
   const twoMonthsAgo = new Date();
   twoMonthsAgo.setMonth(twoMonthsAgo.getMonth() - 2);
   await Task.deleteMany({ status: 'done', updatedAt: { $lt: twoMonthsAgo } });
 };
 
-// ==========================================
-// HELPER: KIỂM TRA USER CÓ PHẢI ASSIGNEE KHÔNG
-// Nếu task giao cho group/company, tất cả members đều là assignee
-// ==========================================
 const isAssignee = async (task, userId) => {
   if (!task.assignee) return false;
   const assigneeId = safeId(task.assignee);
   const uid = safeId(userId);
   if (!assigneeId || !uid) return false;
-
-  if (task.assigneeType === 'user') {
-    return assigneeId === uid;
-  }
-  // Group hoặc Department: Kiểm tra user có trong mảng members của Conversation không
+  if (task.assigneeType === 'user') return assigneeId === uid;
   const conv = await Conversation.findOne({ _id: task.assignee, members: uid });
   return !!conv;
 };
 
-// ==========================================
-// GET /tasks — LẤY DANH SÁCH TASK THEO QUYỀN
-// ==========================================
+const populateTask = (id) =>
+  Task.findById(id)
+    .populate('assignee')
+    .populate('department', 'name code')
+    .populate('createdBy', 'fullName employeeId avatar')
+    .populate('attachments', 'name type size url')
+    .populate('rejectedBy', 'fullName employeeId avatar')
+    .populate('approvedBy', 'fullName employeeId avatar');
+
+// ===== ROUTES CỤ THỂ (đặt trước /:id) =====
+
+// GET /tasks/assignees/options
+router.get('/assignees/options', auth, async (req, res) => {
+  try {
+    const me = req.user;
+    let usersQuery = {};
+    if (me.role === 'manager') usersQuery = { $or: [{ _id: me._id }, { department: me.department }] };
+    else if (me.role !== 'admin') usersQuery = { role: 'employee' };
+
+    const users = await User.find(usersQuery).select('fullName employeeId avatar role');
+    const groups = await Conversation.find({ type: 'group', members: me._id }).select('name avatar');
+    const companyGroups = await Conversation.find({ type: 'company', members: me._id })
+      .select('name avatar department')
+      .populate('department', 'name code');
+
+    res.json({ users, groups, departments: me.role === 'employee' ? [] : companyGroups });
+  } catch (err) {
+    res.status(500).json({ message: err.message });
+  }
+});
+
+// GET /tasks/documents/:id/download
+router.get('/documents/:id/download', auth, async (req, res) => {
+  try {
+    const doc = await Document.findById(req.params.id);
+    if (!doc) return res.status(404).json({ message: 'Document not found' });
+    if (!doc.data) return res.status(404).json({ message: 'File data missing' });
+
+    const match = /^data:(.+);base64,(.+)$/.exec(doc.data);
+    if (!match) return res.status(400).json({ message: 'Invalid file encoding' });
+
+    const [, mime, b64] = match;
+    const buffer = Buffer.from(b64, 'base64');
+    res.setHeader('Content-Type', mime);
+    res.setHeader('Content-Disposition', `attachment; filename="${doc.name}"`);
+    res.send(buffer);
+  } catch (err) {
+    res.status(500).json({ message: err.message });
+  }
+});
+
+// ===== ROUTES CHÍNH =====
+
+// GET /tasks
 router.get('/', auth, async (req, res) => {
   try {
     await cleanupOldDoneTasks();
@@ -98,14 +128,9 @@ router.get('/', auth, async (req, res) => {
     let filter = {};
 
     if (me.role !== 'admin') {
-      const groups = await Conversation.find({
-        members: me._id,
-        type: { $in: ['group', 'company'] },
-      }).select('_id type');
-
+      const groups = await Conversation.find({ members: me._id, type: { $in: ['group', 'company'] } }).select('_id type');
       const groupIds = groups.filter((g) => g.type === 'group').map((g) => g._id);
       const companyIds = groups.filter((g) => g.type === 'company').map((g) => g._id);
-
       filter = {
         $or: [
           { createdBy: me._id },
@@ -121,6 +146,8 @@ router.get('/', auth, async (req, res) => {
       .populate('department', 'name code')
       .populate('createdBy', 'fullName employeeId avatar')
       .populate('attachments', 'name type size url')
+      .populate('rejectedBy', 'fullName employeeId avatar')
+      .populate('approvedBy', 'fullName employeeId avatar')
       .sort({ createdAt: -1 });
 
     res.json(tasks);
@@ -129,19 +156,13 @@ router.get('/', auth, async (req, res) => {
   }
 });
 
-// ==========================================
-// POST /tasks — TẠO TASK
-// ==========================================
+// POST /tasks
 router.post('/', auth, async (req, res) => {
   try {
     const { title, description, assigneeType, assigneeId, deadline } = req.body;
 
-    if (!title || !deadline) {
-      return res.status(400).json({ message: 'Title and deadline are required' });
-    }
-    if (new Date(deadline) <= new Date()) {
-      return res.status(400).json({ message: 'Deadline must be in the future' });
-    }
+    if (!title || !deadline) return res.status(400).json({ message: 'Title and deadline are required' });
+    if (new Date(deadline) <= new Date()) return res.status(400).json({ message: 'Deadline must be in the future' });
 
     let assigneeModel = 'User';
     let departmentId = null;
@@ -149,7 +170,6 @@ router.post('/', auth, async (req, res) => {
     if (assigneeType === 'user') {
       const u = await User.findById(assigneeId);
       if (!u) return res.status(404).json({ message: 'Assignee user not found' });
-      
       if (req.user.role === 'employee' && (u.role === 'admin' || u.role === 'manager')) {
         return res.status(403).json({ message: 'Employees cannot assign tasks to Admin or Manager!' });
       }
@@ -157,11 +177,9 @@ router.post('/', auth, async (req, res) => {
     } else if (assigneeType === 'group' || assigneeType === 'department') {
       const conv = await Conversation.findById(assigneeId);
       if (!conv) return res.status(404).json({ message: 'Conversation not found' });
-      
       if (req.user.role === 'employee' && assigneeType === 'department') {
         return res.status(403).json({ message: 'Employees cannot assign tasks to a whole department!' });
       }
-
       assigneeModel = 'Conversation';
       departmentId = conv.department || null;
       if (assigneeType === 'department' && conv.type !== 'company') {
@@ -177,8 +195,17 @@ router.post('/', auth, async (req, res) => {
     const priority = calcPriority(deadline, 'todo', null);
 
     const task = await Task.create({
-      title, description, assigneeType, assignee: assigneeId, assigneeModel,
-      department: departmentId, deadline, priority, status: 'todo', createdBy: req.user._id,
+      title,
+      description,
+      assigneeType,
+      assignee: assigneeId,
+      assigneeModel,
+      department: departmentId,
+      deadline,
+      originalDeadline: deadline, // lưu deadline gốc
+      priority,
+      status: 'todo',
+      createdBy: req.user._id,
     });
 
     await ActivityLog.create({
@@ -188,62 +215,45 @@ router.post('/', auth, async (req, res) => {
       details: { title, assigneeType },
     });
 
-    const populated = await Task.findById(task._id)
-      .populate('assignee')
-      .populate('department', 'name code')
-      .populate('createdBy', 'fullName employeeId avatar');
-
+    const populated = await populateTask(task._id);
     res.status(201).json(populated);
   } catch (err) {
     res.status(500).json({ message: err.message });
   }
 });
 
-// ==========================================
-// PUT /tasks/:id — SỬA TASK
-// ==========================================
+// PUT /tasks/:id
 router.put('/:id', auth, async (req, res) => {
   try {
     const task = await Task.findById(req.params.id);
     if (!task) return res.status(404).json({ message: 'Task not found' });
 
     const isAdmin = req.user.role === 'admin';
-    const creatorId = safeId(task.createdBy);
-    const isCreator = creatorId && creatorId === safeId(req.user._id);
+    const isCreator = safeId(task.createdBy) === safeId(req.user._id);
 
-    if (!isAdmin && !isCreator) {
-      return res.status(403).json({ message: 'Only creator or admin can edit' });
-    }
+    if (!isAdmin && !isCreator) return res.status(403).json({ message: 'Only creator or admin can edit' });
     if (!isAdmin && task.status !== 'todo') {
       return res.status(400).json({ message: 'You can only edit tasks in the To Do column' });
     }
-    if (task.status === 'done') {
-      return res.status(400).json({ message: 'Cannot edit completed tasks' });
-    }
+    if (task.status === 'done') return res.status(400).json({ message: 'Cannot edit completed tasks' });
 
     const { title, description, deadline } = req.body;
     if (title) task.title = title;
     if (description !== undefined) task.description = description;
     if (deadline) {
-      if (new Date(deadline) <= new Date()) {
-        return res.status(400).json({ message: 'Deadline must be in the future' });
-      }
+      if (new Date(deadline) <= new Date()) return res.status(400).json({ message: 'Deadline must be in the future' });
       task.deadline = deadline;
       task.priority = calcPriority(deadline, task.status, task.updatedAt);
     }
     await task.save();
 
-    const populated = await Task.findById(task._id)
-      .populate('assignee').populate('department', 'name code').populate('createdBy', 'fullName employeeId avatar');
-    res.json(populated);
+    res.json(await populateTask(task._id));
   } catch (err) {
     res.status(500).json({ message: err.message });
   }
 });
 
-// ==========================================
-// PATCH /tasks/:id/accept — Assignee nhận task (todo → in_progress)
-// ==========================================
+// PATCH /tasks/:id/accept
 router.patch('/:id/accept', auth, async (req, res) => {
   try {
     const task = await Task.findById(req.params.id);
@@ -265,17 +275,12 @@ router.patch('/:id/accept', auth, async (req, res) => {
   }
 });
 
-// ==========================================
-// POST /tasks/:id/upload — Assignee upload file (in_progress → review)
-// (Bất kỳ ai trong group/company đều có quyền upload)
-// ==========================================
+// POST /tasks/:id/upload — assignee upload nhiều file
 router.post('/:id/upload', auth, upload.array('files', 20), async (req, res) => {
   try {
     const task = await Task.findById(req.params.id);
     if (!task) return res.status(404).json({ message: 'Task not found' });
-    if (task.status !== 'in_progress') {
-      return res.status(400).json({ message: 'Task must be in In Progress to upload' });
-    }
+    if (task.status !== 'in_progress') return res.status(400).json({ message: 'Task must be in In Progress to upload' });
 
     const allowed = await isAssignee(task, req.user._id);
     if (!allowed) return res.status(403).json({ message: 'You are not the assignee' });
@@ -292,7 +297,7 @@ router.post('/:id/upload', auth, upload.array('files', 20), async (req, res) => 
     for (const f of files) {
       const ext = (f.originalname.split('.').pop() || '').toLowerCase();
       const doc = await Document.create({
-        name: f.originalname,
+        name: Buffer.from(f.originalname, 'latin1').toString('utf8'),
         type: typeMap[ext] || 'other',
         size: f.size,
         url: '',
@@ -308,34 +313,120 @@ router.post('/:id/upload', auth, upload.array('files', 20), async (req, res) => 
     task.attachments.push(...createdDocIds);
     task.filesCount = task.attachments.length;
     task.status = 'review';
-    
+
     const now = new Date();
+    task.submittedAt = now;
+    task.reviewStartedAt = now;
+    task.assigneeLateAtSubmission = now > task.deadline; // nộp trễ?
     task.updatedAt = now;
     task.priority = calcPriority(task.deadline, task.status, now);
-    
     await task.save();
 
     await ActivityLog.create({
       userId: req.user._id,
       action: 'UPLOAD_TASK_FILES',
       target: task._id.toString(),
-      details: { count: createdDocIds.length },
+      details: { count: createdDocIds.length, late: task.assigneeLateAtSubmission },
     });
 
-    const populated = await Task.findById(task._id)
-      .populate('assignee').populate('department', 'name code')
-      .populate('createdBy', 'fullName employeeId avatar')
-      .populate('attachments', 'name type size url');
-
-    res.json(populated);
+    res.json(await populateTask(task._id));
   } catch (err) {
     res.status(500).json({ message: err.message });
   }
 });
 
-// ==========================================
-// PATCH /tasks/:id/approve — Creator duyệt (review → done)
-// ==========================================
+// DELETE /tasks/:id/attachments/:attachmentId
+router.delete('/:id/attachments/:attachmentId', auth, async (req, res) => {
+  try {
+    const { id, attachmentId } = req.params;
+    const task = await Task.findById(id);
+    if (!task) return res.status(404).json({ message: 'Task not found' });
+
+    // Không cho xóa khi task ở Review/Done
+    if (['review', 'done'].includes(task.status)) {
+      return res.status(400).json({ message: 'Cannot delete attachment when task is in Review or Done' });
+    }
+
+    const isAdmin = req.user.role === 'admin';
+    const isCreator = safeId(task.createdBy) === safeId(req.user._id);
+    const allowedAssignee = await isAssignee(task, req.user._id);
+    if (!isAdmin && !isCreator && !allowedAssignee) {
+      return res.status(403).json({ message: 'You do not have permission to delete this attachment' });
+    }
+
+    const attId = safeId(attachmentId);
+    const exists = task.attachments.some((a) => safeId(a) === attId);
+    if (!exists) return res.status(404).json({ message: 'Attachment not found in task' });
+
+    await Document.deleteOne({ _id: attachmentId });
+    task.attachments = task.attachments.filter((a) => safeId(a) !== attId);
+    task.filesCount = task.attachments.length;
+    await task.save();
+
+    await ActivityLog.create({
+      userId: req.user._id,
+      action: 'DELETE_TASK_ATTACHMENT',
+      target: task._id.toString(),
+      details: { attachmentId },
+    });
+
+    res.json(await populateTask(task._id));
+  } catch (err) {
+    res.status(500).json({ message: err.message });
+  }
+});
+
+// PATCH /tasks/:id/reject — Review → In Progress
+router.patch('/:id/reject', auth, async (req, res) => {
+  try {
+    const task = await Task.findById(req.params.id);
+    if (!task) return res.status(404).json({ message: 'Task not found' });
+    if (task.status !== 'review') return res.status(400).json({ message: 'Task is not in Review' });
+
+    const isAdmin = req.user.role === 'admin';
+    const isCreator = safeId(task.createdBy) === safeId(req.user._id);
+    if (!isAdmin && !isCreator) return res.status(403).json({ message: 'Only creator or admin can reject' });
+
+    const { newDeadline } = req.body;
+    const now = new Date();
+    const creatorLate = now > task.deadline;
+
+    if (newDeadline) {
+      if (new Date(newDeadline) <= now) return res.status(400).json({ message: 'New deadline must be in the future' });
+      task.deadline = newDeadline;
+      task.deadlineExtendedAt = now;
+      task.assigneeLateAtSubmission = false; // gia hạn → reset late
+      task.creatorLateApproval = false;
+      task.priority = calcPriority(newDeadline, 'in_progress', now);
+    } else {
+      // Không gia hạn → đánh dấu creator duyệt trễ, ẩn late assignee
+      task.assigneeLateAtSubmission = false;
+      task.creatorLateApproval = creatorLate;
+      task.priority = calcPriority(task.deadline, 'in_progress', now);
+    }
+
+    task.status = 'in_progress';
+    task.rejectedAt = now;
+    task.rejectedBy = req.user._id;
+    task.rejectionCount = (task.rejectionCount || 0) + 1;
+    task.submittedAt = null;
+    task.reviewStartedAt = null;
+    await task.save();
+
+    await ActivityLog.create({
+      userId: req.user._id,
+      action: 'REJECT_TASK',
+      target: task._id.toString(),
+      details: { newDeadline: newDeadline || null, creatorLate },
+    });
+
+    res.json(await populateTask(task._id));
+  } catch (err) {
+    res.status(500).json({ message: err.message });
+  }
+});
+
+// PATCH /tasks/:id/approve — Review → Done
 router.patch('/:id/approve', auth, async (req, res) => {
   try {
     const task = await Task.findById(req.params.id);
@@ -343,108 +434,70 @@ router.patch('/:id/approve', auth, async (req, res) => {
     if (task.status !== 'review') return res.status(400).json({ message: 'Task is not in Review' });
 
     const isAdmin = req.user.role === 'admin';
-    const creatorId = safeId(task.createdBy);
-    const isCreator = creatorId && creatorId === safeId(req.user._id);
+    const isCreator = safeId(task.createdBy) === safeId(req.user._id);
+    if (!isAdmin && !isCreator) return res.status(403).json({ message: 'Only creator or admin can approve' });
 
-    if (!isAdmin && !isCreator) {
-      return res.status(403).json({ message: 'Only creator or admin can approve' });
-    }
+    const now = new Date();
+    const assigneeLate = !!(task.submittedAt && task.submittedAt > task.deadline);
+    const creatorLate = now > task.deadline;
+
+    // Lưu riêng 2 cờ để hiển thị đầy đủ
+    task.assigneeLateAtCompletion = assigneeLate;
+    task.creatorLateAtCompletion = creatorLate;
+
+    if (assigneeLate && creatorLate) task.doneStatus = 'both_late';
+    else if (assigneeLate) task.doneStatus = 'assignee_late';
+    else if (creatorLate) task.doneStatus = 'creator_late';
+    else task.doneStatus = 'on_time';
 
     task.status = 'done';
-    task.approvedAt = new Date();
-    
-    const now = new Date();
-    task.updatedAt = now;
+    task.approvedAt = now;
+    task.completedAt = now;
+    task.approvedBy = req.user._id;
     task.priority = calcPriority(task.deadline, task.status, now);
-    
     await task.save();
 
-    await ActivityLog.create({ userId: req.user._id, action: 'APPROVE_TASK', target: task._id.toString() });
-    res.json(task);
+    await ActivityLog.create({
+      userId: req.user._id,
+      action: 'APPROVE_TASK',
+      target: task._id.toString(),
+      details: {
+        doneStatus: task.doneStatus,
+        assigneeLate,
+        creatorLate,
+      },
+    });
+
+    res.json(await populateTask(task._id));
   } catch (err) {
     res.status(500).json({ message: err.message });
   }
 });
 
-// ==========================================
 // DELETE /tasks/:id
-// ==========================================
 router.delete('/:id', auth, async (req, res) => {
   try {
     const task = await Task.findById(req.params.id);
     if (!task) return res.status(404).json({ message: 'Task not found' });
 
     const isAdmin = req.user.role === 'admin';
-    const creatorId = safeId(task.createdBy);
-    const isCreator = creatorId && creatorId === safeId(req.user._id);
+    const isCreator = safeId(task.createdBy) === safeId(req.user._id);
 
     if (!isAdmin) {
       if (!isCreator) return res.status(403).json({ message: 'You cannot delete this task' });
       if (task.status === 'done') return res.status(400).json({ message: 'Cannot delete completed tasks' });
+      // Chặn xóa khi creator duyệt trễ
+      if (task.creatorLateApproval) {
+        return res.status(400).json({ message: 'Cannot delete task: creator approved late. Please resolve first.' });
+      }
     }
 
-    if (isAdmin) {
-      await Document.deleteMany({ task: task._id });
-    } else {
-      await Document.updateMany({ task: task._id }, { task: null });
-    }
+    if (isAdmin) await Document.deleteMany({ task: task._id });
+    else await Document.updateMany({ task: task._id }, { task: null });
 
     await task.deleteOne();
     await ActivityLog.create({ userId: req.user._id, action: 'DELETE_TASK', target: task._id.toString() });
     res.json({ message: 'Task deleted successfully' });
-  } catch (err) {
-    res.status(500).json({ message: err.message });
-  }
-});
-
-// ==========================================
-// GET /tasks/assignees/options
-// ==========================================
-router.get('/assignees/options', auth, async (req, res) => {
-  try {
-    const me = req.user;
-
-    let usersQuery = {};
-    if (me.role === 'admin') {
-      usersQuery = {};
-    } else if (me.role === 'manager') {
-      usersQuery = { $or: [{ _id: me._id }, { department: me.department }] };
-    } else {
-      usersQuery = { role: 'employee' };
-    }
-
-    const users = await User.find(usersQuery).select('fullName employeeId avatar role');
-
-    const groups = await Conversation.find({ type: 'group', members: me._id }).select('name avatar');
-    const companyGroups = await Conversation.find({ type: 'company', members: me._id }).select('name avatar department').populate('department', 'name code');
-
-    res.json({
-      users,
-      groups,
-      departments: me.role === 'employee' ? [] : companyGroups,
-    });
-  } catch (err) {
-    res.status(500).json({ message: err.message });
-  }
-});
-
-// ==========================================
-// GET /tasks/documents/:id/download
-// ==========================================
-router.get('/documents/:id/download', auth, async (req, res) => {
-  try {
-    const doc = await Document.findById(req.params.id);
-    if (!doc) return res.status(404).json({ message: 'Document not found' });
-    if (!doc.data) return res.status(404).json({ message: 'File data missing' });
-
-    const match = /^data:(.+);base64,(.+)$/.exec(doc.data);
-    if (!match) return res.status(400).json({ message: 'Invalid file encoding' });
-
-    const [, mime, b64] = match;
-    const buffer = Buffer.from(b64, 'base64');
-    res.setHeader('Content-Type', mime);
-    res.setHeader('Content-Disposition', `attachment; filename="${doc.name}"`);
-    res.send(buffer);
   } catch (err) {
     res.status(500).json({ message: err.message });
   }

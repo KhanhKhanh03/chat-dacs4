@@ -6,12 +6,11 @@ import {
 import { 
   UserOutlined, TeamOutlined, FileTextOutlined, MessageOutlined, SearchOutlined 
 } from '@ant-design/icons';
-import axios from 'axios';
+import axiosClient from '../../api/axiosClient';
 import dayjs from 'dayjs';
 
 const { RangePicker } = DatePicker;
 const { Option } = Select;
-const API_URL = 'http://localhost:5000/api/admin';
 
 export default function MessageMonitorTab() {
   const [users, setUsers] = useState([]);
@@ -29,15 +28,15 @@ export default function MessageMonitorTab() {
     const fetchData = async () => {
       try {
         const [uRes, dRes, mRes] = await Promise.all([
-          axios.get(`${API_URL}/users`),
-          axios.get(`${API_URL}/departments`),
-          axios.get(`${API_URL}/messages`)
+          axiosClient.get('/admin/users'),
+          axiosClient.get('/admin/departments'),
+          axiosClient.get('/admin/messages')
         ]);
         setUsers(uRes.data);
         setDepartments(dRes.data);
         setMessages(mRes.data);
       } catch (err) {
-        message.error('Error loading monitoring data');
+        message.error(err.response?.data?.message || 'Error loading monitoring data');
       }
     };
     fetchData();
@@ -60,10 +59,21 @@ export default function MessageMonitorTab() {
     if (!searchTriggered || !selectedUser) return [];
 
     // 1. Lấy tất cả tin nhắn của User này (cả gửi và nhận)
-    let result = messages.filter(msg => 
-      msg.senderId?._id === selectedUser || 
-      (msg.conversationId?.type === 'private' && msg.conversationId?.members?.includes(selectedUser))
-    );
+    let result = messages.filter(msg => {
+      const isSender = msg.senderId?._id === selectedUser;
+      
+      // Kiểm tra xem user có trong conversation không (dành cho chat 1-1 hoặc group)
+      let isReceiver = false;
+      if (msg.conversationId && msg.conversationId.members) {
+        // Do backend đã populate members.user, nên ta cần check đúng path
+        isReceiver = msg.conversationId.members.some(m => {
+          const memberId = m.user?._id || m.user;
+          return memberId === selectedUser;
+        });
+      }
+
+      return isSender || isReceiver;
+    });
 
     // 2. Lọc theo thời gian (nếu có)
     if (dateRange && dateRange[0] && dateRange[1]) {
@@ -77,6 +87,12 @@ export default function MessageMonitorTab() {
     return result.sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
   }, [searchTriggered, selectedUser, dateRange, messages]);
 
+  // Hàm xử lý URL ảnh
+  const getImageUrl = (url) => {
+    if (!url || url === 'none') return null;
+    return url.startsWith('data:') ? url : `http://localhost:5000${url}`;
+  };
+
   // Render từng tin nhắn
   const renderMessageItem = (item) => {
     const isFile = item.type !== 'text';
@@ -89,7 +105,7 @@ export default function MessageMonitorTab() {
         <div className="flex w-full gap-4">
           <Avatar 
             size="large" 
-            src={item.senderId?.avatar !== 'none' ? item.senderId?.avatar : null} 
+            src={getImageUrl(item.senderId?.avatar)} 
             className="bg-brand-mint text-black font-bold flex-shrink-0"
           >
             {senderName.charAt(0)}
@@ -118,7 +134,7 @@ export default function MessageMonitorTab() {
                 <div className="flex items-center gap-2">
                   <FileTextOutlined className="text-blue-500 text-lg" />
                   <div>
-                    <div className="font-bold text-blue-700">{item.fileName}</div>
+                    <div className="font-bold text-blue-700">{item.fileName || 'Attachment'}</div>
                     <div className="text-[10px] text-gray-500 italic">Attachment</div>
                   </div>
                 </div>
