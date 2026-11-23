@@ -20,15 +20,7 @@ const {
 // ==========================================
 // CẤU HÌNH UPLOAD FILE
 // ==========================================
-const storage = multer.diskStorage({
-  destination: (req, file, cb) => cb(null, 'uploads/'),
-  filename: (req, file, cb) => {
-    // Fix lỗi font tiếng Việt
-    const originalName = Buffer.from(file.originalname, 'latin1').toString('utf8');
-    const ext = path.extname(originalName);
-    cb(null, Date.now() + ext);
-  },
-});
+const storage = multer.memoryStorage(); // Chỉ cần gọi hàm, không truyền tham số
 
 const upload = multer({
   storage,

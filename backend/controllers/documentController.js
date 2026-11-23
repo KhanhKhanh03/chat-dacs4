@@ -8,7 +8,8 @@ const uploadDocument = async (req, res) => {
     if (!req.file) return res.status(400).json({ message: 'No file uploaded' });
 
     const { scope, folder } = req.body;
-    const fileExt = path.extname(req.file.originalname).toLowerCase();
+    const originalName = Buffer.from(req.file.originalname, 'latin1').toString('utf8');
+    const fileExt = path.extname(originalName).toLowerCase();
     
     // Xác định loại file
     let type = 'other';
@@ -17,13 +18,14 @@ const uploadDocument = async (req, res) => {
     else if (['.xls', '.xlsx', '.csv'].includes(fileExt)) type = 'excel';
     else if (['.png', '.jpg', '.jpeg', '.gif'].includes(fileExt)) type = 'img';
 
-    // Giữ nguyên bytes (req.file.size đã là số)
     const sizeInBytes = req.file.size; 
-    const fileUrl = `/uploads/${req.file.filename}`;
+    
+    // CHUYỂN ĐỔI SANG BASE64
+    const base64Data = `data:${req.file.mimetype};base64,${req.file.buffer.toString('base64')}`;
 
     // Kiểm tra xem file này đã tồn tại trong cùng 1 folder chưa (để tạo version mới)
     let existingDoc = await Document.findOne({ 
-      name: Buffer.from(req.file.originalname, 'latin1').toString('utf8'),
+      name: originalName,
       folder: folder || 'General',
       scope: scope || 'my',
       isDeleted: false 
@@ -32,8 +34,9 @@ const uploadDocument = async (req, res) => {
     if (existingDoc) {
       // Nếu có, cập nhật version
       const newVersionNum = existingDoc.versions.length + 1;
-      existingDoc.versions.push({ version: newVersionNum, url: fileUrl });
-      existingDoc.url = fileUrl; // Cập nhật link mới nhất
+      existingDoc.versions.push({ version: newVersionNum, url: '', data: base64Data });
+      existingDoc.url = ''; // Xóa url cũ
+      existingDoc.data = base64Data; // Cập nhật data mới nhất
       existingDoc.size = sizeInBytes;
       await existingDoc.save();
       return res.status(200).json({ message: 'New version uploaded!', document: existingDoc });
@@ -41,15 +44,16 @@ const uploadDocument = async (req, res) => {
 
     // Nếu chưa có, tạo mới
     const newDoc = new Document({
-      name: req.file.originalname,
+      name: originalName,
       type,
       size: sizeInBytes,
-      url: fileUrl,
+      url: '', 
+      data: base64Data, // Lưu Base64
       uploader: req.user.id,
       scope: scope || 'my',
       department: scope === 'department' ? req.user.department : null,
       folder: folder || 'General',
-      versions: [{ version: 1, url: fileUrl }]
+      versions: [{ version: 1, url: '', data: base64Data }]
     });
 
     await newDoc.save();
@@ -58,7 +62,6 @@ const uploadDocument = async (req, res) => {
     res.status(500).json({ message: 'Upload failed', error: error.message });
   }
 };
-
 // Lấy danh sách file
 const getDocuments = async (req, res) => {
   try {

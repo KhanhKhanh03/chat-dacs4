@@ -21,6 +21,7 @@ const documentSchema = new mongoose.Schema({
   versions: [{
     version: Number,
     url: String,
+    data: String,
     updatedAt: { type: Date, default: Date.now }
   }]
 }, { timestamps: true });
