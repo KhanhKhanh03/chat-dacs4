@@ -7,12 +7,11 @@ import {
   PlusOutlined, SearchOutlined, EditOutlined, LockOutlined, UnlockOutlined, 
   DeleteOutlined, FileExcelOutlined, UploadOutlined, DeleteFilled 
 } from '@ant-design/icons';
-import axios from 'axios';
+import axiosClient from '../../api/axiosClient';
 import dayjs from 'dayjs';
 import * as XLSX from 'xlsx';
 
 const { Option } = Select;
-const API_URL = 'http://localhost:5000/api/admin';
 
 export default function UserManagementTab() {
   const [users, setUsers] = useState([]);
@@ -34,13 +33,13 @@ export default function UserManagementTab() {
   const fetchData = async () => {
     try {
       const [uRes, dRes] = await Promise.all([
-        axios.get(`${API_URL}/users`),
-        axios.get(`${API_URL}/departments`)
+        axiosClient.get('/admin/users'),
+        axiosClient.get('/admin/departments')
       ]);
       setUsers(uRes.data);
       setDepartments(dRes.data);
     } catch (err) {
-      message.error('Error loading data from the server');
+      message.error(err.response?.data?.message || 'Error loading data from the server');
     }
   };
 
@@ -113,17 +112,14 @@ export default function UserManagementTab() {
       }
 
       const config = { 
-        headers: { 
-          'x-user-id': '6af488c31c02dfd960c13655',
-          'Content-Type': 'multipart/form-data'
-        } 
+        headers: { 'Content-Type': 'multipart/form-data' } 
       };
 
       if (editingUser) {
-        await axios.put(`${API_URL}/users/${editingUser._id}`, formData, config);
+        await axiosClient.put(`/admin/users/${editingUser._id}`, formData, config);
         message.success('User information updated successfully!');
       } else {
-        await axios.post(`${API_URL}/users`, formData, config);
+        await axiosClient.post('/admin/users', formData, config);
         message.success('Account created successfully!');
       }
       setIsModalVisible(false);
@@ -136,8 +132,7 @@ export default function UserManagementTab() {
   // Lock / Unlock account
   const toggleStatus = async (id) => {
     try {
-      const config = { headers: { 'x-user-id': '6af488c31c02dfd960c13655' } };
-      await axios.patch(`${API_URL}/users/${id}/lock`, {}, config);
+      await axiosClient.patch(`/admin/users/${id}/lock`);
       message.success('User status updated successfully!');
       fetchData();
     } catch (err) {
@@ -148,8 +143,7 @@ export default function UserManagementTab() {
   // Delete User
   const handleDeleteUser = async (id) => {
     try {
-      const config = { headers: { 'x-user-id': '6af488c31c02dfd960c13655' } };
-      await axios.delete(`${API_URL}/users/${id}`, config);
+      await axiosClient.delete(`/admin/users/${id}`);
       message.success('User deleted successfully!');
       fetchData();
     } catch (err) {
@@ -185,6 +179,13 @@ export default function UserManagementTab() {
     );
   };
 
+  // Xử lý URL hiển thị ảnh
+  const getImageUrl = (url) => {
+    if (!url || url === 'none') return null;
+    // Nếu là link base64 cũ thì giữ nguyên, nếu là path mới thì thêm host
+    return url.startsWith('data:') ? url : `http://localhost:5000${url}`;
+  };
+
   // Table Columns
   const columns = [
     {
@@ -192,9 +193,8 @@ export default function UserManagementTab() {
       key: 'user',
       render: (_, r) => (
         <div className="flex items-center gap-3">
-          {/* BỎ http://localhost:5000 VÌ ẢNH BASE64 ĐÃ CÓ SẴN PREFIX */}
           {r.avatar && r.avatar !== 'none' ? (
-            <Avatar src={r.avatar} size="large" className="border-2 border-black" />
+            <Avatar src={getImageUrl(r.avatar)} size="large" className="border-2 border-black" />
           ) : (
             <Avatar size="large" className="bg-brand-mint text-black font-bold border-2 border-black">
               {r.fullName?.charAt(0)}
@@ -428,14 +428,14 @@ export default function UserManagementTab() {
             </Form.Item>
           </div>
 
-          {/* HIỂN THỊ ẢNH CŨ VÀ NÚT XÓA (BỎ PREFIX localhost) */}
+          {/* HIỂN THỊ ẢNH CŨ VÀ NÚT XÓA */}
           {editingUser && (
             <div className="flex gap-8 mb-4 bg-gray-50 p-4 rounded-xl border border-gray-100">
               <div className="flex flex-col items-center">
                 <span className="text-xs font-bold text-gray-500 mb-2">Current Avatar</span>
                 {editingUser.avatar && editingUser.avatar !== 'none' ? (
                   <div className="relative">
-                    <Avatar src={editingUser.avatar} size={64} />
+                    <Avatar src={getImageUrl(editingUser.avatar)} size={64} />
                     <Button 
                       danger size="small" type="primary" shape="circle" icon={<DeleteFilled />} 
                       className="absolute -top-2 -right-2"
@@ -452,7 +452,7 @@ export default function UserManagementTab() {
                 <span className="text-xs font-bold text-gray-500 mb-2">Current Cover</span>
                 {editingUser.coverImage && editingUser.coverImage !== 'none' ? (
                   <div className="relative">
-                    <img src={editingUser.coverImage} className="h-16 w-32 object-cover rounded-lg border" />
+                    <img src={getImageUrl(editingUser.coverImage)} className="h-16 w-32 object-cover rounded-lg border" alt="cover" />
                     <Button 
                       danger size="small" type="primary" shape="circle" icon={<DeleteFilled />} 
                       className="absolute -top-2 -right-2"

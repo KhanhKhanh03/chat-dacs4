@@ -23,7 +23,7 @@ export const router = createBrowserRouter([
     children: [
       {
         path: '/',
-        element: <MainLayout />, 
+        element: <MainLayout />,
         children: [
           { index: true, element: <Navigate to="/dashboard" replace /> },
           { path: 'dashboard', element: <DashboardPage /> },
@@ -32,16 +32,21 @@ export const router = createBrowserRouter([
           { path: 'calendar', element: <CalendarPage /> },
           { path: 'documents', element: <DocumentPage /> },
           { path: 'announcements', element: <AnnouncementsPage /> },
+
+          // Trang cá nhân của chính mình
           { path: 'profile', element: <ProfilePage /> },
-          
+
+          // Xem profile người khác (khi click avatar trong chat)
+          { path: 'profile/:userId', element: <ProfilePage /> },
+
           // Chỉ Admin mới vào được trang này
-          { 
-            path: 'admin/settings', 
+          {
+            path: 'admin/settings',
             element: <ProtectedRoute allowedRoles={['admin']} />,
-            children: [{ index: true, element: <AdminSettingsPage /> }]
+            children: [{ index: true, element: <AdminSettingsPage /> }],
           },
         ],
       },
-    ]
-  }
+    ],
+  },
 ]);

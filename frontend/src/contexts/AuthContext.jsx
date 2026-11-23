@@ -1,60 +1,136 @@
-import { createContext, useContext, useState, useEffect } from 'react';
+import { createContext, useContext, useState, useEffect, useCallback } from 'react';
+import axiosClient from '../api/axiosClient';
 
 const AuthContext = createContext(null);
 
+// Hàm lấy dữ liệu ban đầu từ localStorage (chạy đồng bộ)
+const getInitialAuth = () => {
+  try {
+    const storedToken = localStorage.getItem('token');
+    const storedUser = localStorage.getItem('user');
+    if (storedToken && storedUser) {
+      return { token: storedToken, user: JSON.parse(storedUser) };
+    }
+  } catch (error) {
+    console.error('Lỗi đọc dữ liệu từ localStorage:', error);
+  }
+  return { token: null, user: null };
+};
+
 export const AuthProvider = ({ children }) => {
-  const [user, setUser] = useState(null);
-  const [token, setToken] = useState(null);
+  // Lấy dữ liệu ngay lập tức để tránh bị null lúc mới load
+  const initialAuth = getInitialAuth();
+  
+  const [user, setUser] = useState(initialAuth.user);
+  const [token, setToken] = useState(initialAuth.token);
   const [loading, setLoading] = useState(true);
 
-  // Khởi tạo trạng thái từ localStorage khi ứng dụng tải lần đầu
+  // ==================== KHỞI TẠO TỪ LOCALSTORAGE ====================
   useEffect(() => {
     const storedToken = localStorage.getItem('token');
     const storedUser = localStorage.getItem('user');
 
     if (storedToken && storedUser) {
-      try {
-        setToken(storedToken);
-        setUser(JSON.parse(storedUser));
-      } catch (error) {
-        console.error('Lỗi đọc dữ liệu từ localStorage:', error);
-        localStorage.removeItem('token');
-        localStorage.removeItem('user');
-      }
+      // Verify phiên với server
+      (async () => {
+        try {
+          const res = await axiosClient.get('/auth/me');
+          const freshUser = res?.data?.user || res?.data;
+          if (freshUser) {
+            setUser(freshUser);
+            localStorage.setItem('user', JSON.stringify(freshUser));
+          }
+          // Token có thể đã được refresh tự động bởi axiosClient
+          const newToken = localStorage.getItem('token');
+          if (newToken) setToken(newToken);
+        } catch (err) {
+          // Token hỏng hoặc refresh fail → xóa sạch
+          localStorage.removeItem('token');
+          localStorage.removeItem('refreshToken');
+          localStorage.removeItem('user');
+          setUser(null);
+          setToken(null);
+        }
+      })();
     }
+    
     setLoading(false);
   }, []);
 
-  // Hàm Đăng nhập
-  const login = (userData, accessToken) => {
+  // ==================== LOGIN ====================
+  const login = useCallback((userData, accessToken, refreshToken = null) => {
     setUser(userData);
     setToken(accessToken);
     localStorage.setItem('token', accessToken);
     localStorage.setItem('user', JSON.stringify(userData));
+    if (refreshToken) {
+      localStorage.setItem('refreshToken', refreshToken);
+    }
+  }, []);
+
+  // ==================== LOGOUT ====================
+  const logout = useCallback(async () => {
+    try {
+      await axiosClient.post('/auth/logout').catch(() => {});
+    } finally {
+      setUser(null);
+      setToken(null);
+      localStorage.removeItem('token');
+      localStorage.removeItem('refreshToken');
+      localStorage.removeItem('user');
+    }
+  }, []);
+
+  // ==================== UPDATE USER ====================
+  const updateUser = useCallback((newUserData) => {
+    setUser((prev) => {
+      const updated =
+        typeof newUserData === 'function'
+          ? newUserData(prev)
+          : { ...prev, ...newUserData };
+      localStorage.setItem('user', JSON.stringify(updated));
+      return updated;
+    });
+  }, []);
+
+  // ==================== REFRESH USER ====================
+  const refreshUser = useCallback(async () => {
+    try {
+      const res = await axiosClient.get('/auth/me');
+      const freshUser = res?.data?.user || res?.data;
+      if (freshUser) {
+        setUser(freshUser);
+        localStorage.setItem('user', JSON.stringify(freshUser));
+      }
+      return freshUser;
+    } catch {
+      return null;
+    }
+  }, []);
+
+  // ==================== DERIVED STATE ====================
+  const isAuthenticated = !!token && !!user;
+  const isAdmin = user?.role === 'admin';
+  const isManager = user?.role === 'manager';
+
+  // ==================== VALUE ====================
+  const value = {
+    user,
+    token,
+    loading,
+    isAuthenticated,
+    isAdmin,
+    isManager,
+    login,
+    logout,
+    updateUser,
+    refreshUser,
   };
 
-  // Hàm Đăng xuất
-  const logout = () => {
-    setUser(null);
-    setToken(null);
-    localStorage.removeItem('token');
-    localStorage.removeItem('user');
-  };
-
-  // Hàm Cập nhật thông tin User (dùng khi sửa Profile)
-  const updateUser = (newUserData) => {
-    setUser(newUserData);
-    localStorage.setItem('user', JSON.stringify(newUserData));
-  };
-
-  return (
-    <AuthContext.Provider value={{ user, token, loading, login, logout, updateUser }}>
-      {children}
-    </AuthContext.Provider>
-  );
+  return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 };
 
-// Custom hook để sử dụng AuthContext dễ dàng hơn
+// ==================== CUSTOM HOOK ====================
 export const useAuth = () => {
   const context = useContext(AuthContext);
   if (!context) {
@@ -62,3 +138,5 @@ export const useAuth = () => {
   }
   return context;
 };
+
+export default AuthContext;

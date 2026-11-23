@@ -7,12 +7,11 @@ import {
   EditOutlined, CrownOutlined, DeleteOutlined, FileExcelOutlined, 
   PlusOutlined, UploadOutlined, DeleteFilled, SearchOutlined 
 } from '@ant-design/icons';
-import axios from 'axios';
+import axiosClient from '../../api/axiosClient';
 import dayjs from 'dayjs';
 import * as XLSX from 'xlsx';
 
 const { Option } = Select;
-const API_URL = 'http://localhost:5000/api/admin';
 
 export default function GroupChatManagementTab() {
   const [groups, setGroups] = useState([]);
@@ -39,15 +38,15 @@ export default function GroupChatManagementTab() {
   const fetchData = async () => {
     try {
       const [gRes, uRes, dRes] = await Promise.all([
-        axios.get(`${API_URL}/conversations`),
-        axios.get(`${API_URL}/users`),
-        axios.get(`${API_URL}/departments`)
+        axiosClient.get('/admin/conversations'),
+        axiosClient.get('/admin/users'),
+        axiosClient.get('/admin/departments')
       ]);
       setGroups(gRes.data);
       setUsers(uRes.data);
       setDepartments(dRes.data);
     } catch (err) {
-      message.error('Error loading data from server');
+      message.error(err.response?.data?.message || 'Error loading data from server');
     }
   };
 
@@ -75,12 +74,14 @@ export default function GroupChatManagementTab() {
     form.resetFields();
     
     if (group) {
+      // Lấy danh sách ID thành viên từ mảng subdocument
+      const memberIds = group.members?.map(m => m.user?._id || m.user) || [];
       form.setFieldsValue({
         name: group.name,
         type: group.type,
         departmentId: group.department?._id,
         createdBy: group.createdBy?._id,
-        members: group.members.map(m => m._id),
+        members: memberIds,
         avatar: group.avatar,
       });
     } else {
@@ -135,18 +136,13 @@ export default function GroupChatManagementTab() {
         formData.append('avatar', 'none');
       }
 
-      const config = { 
-        headers: { 
-          'x-user-id': '6af488c31c02dfd960c13655',
-          'Content-Type': 'multipart/form-data'
-        } 
-      };
+      const config = { headers: { 'Content-Type': 'multipart/form-data' } };
 
       if (editingGroup) {
-        await axios.put(`${API_URL}/conversations/${editingGroup._id}`, formData, config);
+        await axiosClient.put(`/admin/conversations/${editingGroup._id}`, formData, config);
         message.success('Group chat updated successfully!');
       } else {
-        await axios.post(`${API_URL}/conversations`, formData, config);
+        await axiosClient.post('/admin/conversations', formData, config);
         message.success('Group chat created successfully!');
       }
       setIsModalVisible(false);
@@ -158,8 +154,7 @@ export default function GroupChatManagementTab() {
 
   const handleDelete = async (id) => {
     try {
-      const config = { headers: { 'x-user-id': '6af488c31c02dfd960c13655' } };
-      await axios.delete(`${API_URL}/conversations/${id}`, config);
+      await axiosClient.delete(`/admin/conversations/${id}`);
       message.success('Group chat deleted successfully!');
       fetchData();
     } catch (err) {
@@ -195,12 +190,22 @@ export default function GroupChatManagementTab() {
     return 'None';
   };
 
+  // Hàm lấy danh sách members đúng chuẩn (hỗ trợ cả subdocument)
   const getGroupMembers = (group) => {
-    return group.members || [];
+    if (!group.members) return [];
+    // Nếu members là mảng subdocument [{user: {...}}] thì trích xuất user
+    // Nếu là mảng object user bình thường thì giữ nguyên
+    return group.members.map(m => m.user || m); 
   };
 
   const getMemberCount = (group) => {
     return getGroupMembers(group).length;
+  };
+
+  // Hàm xử lý URL ảnh
+  const getImageUrl = (url) => {
+    if (!url || url === 'none') return null;
+    return url.startsWith('data:') ? url : `http://localhost:5000${url}`;
   };
 
   // === BỘ LỌC KẾT HỢP: TYPE + SEARCH ===
@@ -211,7 +216,8 @@ export default function GroupChatManagementTab() {
       // Tìm theo tên nhóm hoặc tên thành viên
       const searchLower = searchText.toLowerCase();
       const matchName = g.name?.toLowerCase().includes(searchLower);
-      const matchMember = g.members?.some(m => m.fullName?.toLowerCase().includes(searchLower));
+      const members = getGroupMembers(g);
+      const matchMember = members.some(m => m.fullName?.toLowerCase().includes(searchLower));
 
       return matchType && (searchText === '' || matchName || matchMember);
     });
@@ -225,7 +231,7 @@ export default function GroupChatManagementTab() {
       render: (text, record) => (
         <div className="flex items-center gap-3">
           {record.avatar && record.avatar !== 'none' ? (
-            <Avatar src={record.avatar} shape="square" size="large" className="border-2 border-black" />
+            <Avatar src={getImageUrl(record.avatar)} shape="square" size="large" className="border-2 border-black" />
           ) : (
             <Avatar shape="square" size="large" className="bg-brand-mint text-black font-bold border-2 border-black">
               {text ? text.charAt(0) : 'G'}
@@ -273,7 +279,7 @@ export default function GroupChatManagementTab() {
             <Avatar.Group maxCount={3} size="small">
               {members.map(m => (
                 <Tooltip key={m._id} title={m.fullName}>
-                  <Avatar src={m.avatar !== 'none' ? m.avatar : null} className="bg-gray-300 text-black">
+                  <Avatar src={getImageUrl(m.avatar)} className="bg-gray-300 text-black">
                     {m.fullName?.charAt(0)}
                   </Avatar>
                 </Tooltip>
@@ -453,7 +459,7 @@ export default function GroupChatManagementTab() {
                 <span className="text-xs font-bold text-gray-500 mb-2">Current Avatar</span>
                 {editingGroup.avatar && editingGroup.avatar !== 'none' ? (
                   <div className="relative">
-                    <Avatar src={editingGroup.avatar} size={64} shape="square" />
+                    <Avatar src={getImageUrl(editingGroup.avatar)} size={64} shape="square" />
                     <Button danger size="small" type="primary" shape="circle" icon={<DeleteFilled />} className="absolute -top-2 -right-2" onClick={() => { form.setFieldValue('avatar', 'none'); setEditingGroup({...editingGroup, avatar: 'none'}); }} />
                   </div>
                 ) : <span className="text-gray-400 italic text-sm">None</span>}

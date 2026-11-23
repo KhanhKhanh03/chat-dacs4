@@ -1,21 +1,91 @@
+import { useState } from 'react';
+import { Dropdown, message as antdMessage } from 'antd';
+import { MoreVertical, Trash2, Check, CheckCheck } from 'lucide-react';
 import dayjs from 'dayjs';
-import { Check, CheckCheck } from 'lucide-react';
+import { useAuth } from '../../contexts/AuthContext';
+import chatApi from '../../api/chatApi';
+import MessageItem from './MessageItem';
 
-export default function MessageBubble({ message, isMine }) {
-  const senderName = message.sender?.fullName || 'User';
-  const senderAvatar = message.sender?.avatar;
+export default function MessageBubble({ 
+  message, 
+  isMine, 
+  showAvatar, 
+  isHighlighted,  // Prop mới: Đang được chọn trong thanh tìm kiếm
+  isSearchMatch   // Prop mới: Có chứa từ khóa tìm kiếm
+}) {
+  const { user: currentUser } = useAuth();
+  const [isHovered, setIsHovered] = useState(false);
+
+  const isRevoked = message.deleted || message.type === 'system';
+  
+  // Chỉ cho phép thu hồi trong vòng 60 phút
+  const canRevoke = isMine && !isRevoked && dayjs().diff(dayjs(message.createdAt), 'minute') <= 60;
+
+  const handleRevoke = async () => {
+    try {
+      await chatApi.revokeMessage(message._id);
+      antdMessage.success('Đã thu hồi tin nhắn');
+    } catch (err) {
+      antdMessage.error(err.response?.data?.message || 'Không thể thu hồi tin nhắn này');
+    }
+  };
+
+  const menuItems = [
+    {
+      key: 'revoke',
+      label: <span className="text-red-500 font-bold">Thu hồi</span>,
+      icon: <Trash2 className="w-4 h-4 text-red-500" />,
+      onClick: handleRevoke,
+    },
+  ];
+
+  // Hàm xử lý URL ảnh cho avatar người gửi
+  const getImageUrl = (url) => {
+    if (!url || url === 'none') return null;
+    return url.startsWith('data:') || url.startsWith('http') ? url : `http://localhost:5000${url}`;
+  };
+
+  // ================= RENDER TIN NHẮN HỆ THỐNG / ĐÃ THU HỒI =================
+  if (isRevoked) {
+    return (
+      <div className="flex justify-center my-2 w-full">
+        <span className="text-[11px] bg-gray-200 text-gray-500 font-semibold px-3 py-1 rounded-full italic border border-gray-300">
+          {message.content || 'Tin nhắn đã bị thu hồi'}
+        </span>
+      </div>
+    );
+  }
+
+  const senderName = message.senderId?.fullName || message.sender?.fullName || 'User';
+  const senderAvatar = getImageUrl(message.senderId?.avatar || message.sender?.avatar);
   const timeString = dayjs(message.createdAt).format('HH:mm');
+  
+  // Xác định trạng thái tin nhắn
+  const isRead = message.readBy?.length > 0;
+  const isDelivered = message.deliveredTo?.length > 0;
 
-  // Giả lập trạng thái: nếu là tin nhắn của mình và id chẵn thì coi như đã đọc (để test UI)
-  // Thực tế sẽ lấy từ trường message.isRead của database
-  const isRead = message.isRead || false; 
+  // Xác định màu nền bong bóng chat
+  let bubbleClass = isMine
+    ? 'bg-brand-mint text-black rounded-2xl rounded-br-sm'
+    : 'bg-white text-black border border-gray-200 rounded-2xl rounded-bl-sm';
+
+  // Nếu đang tìm kiếm: Tô vàng nếu là tin khớp, Cam đậm nếu đang chọn
+  if (isSearchMatch) {
+    bubbleClass = isHighlighted
+      ? 'bg-orange-400 text-white border-2 border-orange-500 shadow-md rounded-2xl'
+      : 'bg-yellow-200 text-black border border-yellow-300 rounded-2xl';
+  }
 
   return (
-    <div className={`flex ${isMine ? 'justify-end' : 'justify-start'} mb-3`}>
+    <div 
+      className={`flex ${isMine ? 'justify-end' : 'justify-start'} mb-3 group`}
+      onMouseEnter={() => setIsHovered(true)}
+      onMouseLeave={() => setIsHovered(false)}
+    >
       <div className={`flex items-end gap-2 max-w-[75%] ${isMine ? 'flex-row-reverse' : 'flex-row'}`}>
         
-        {/* Avatar (Chỉ hiện ở tin nhắn của người khác) */}
-        {!isMine && (
+        {/* Avatar (Chỉ hiện ở tin nhắn của người khác trong Group) */}
+        {showAvatar && !isMine && (
           <div className="flex-shrink-0 mb-1">
             {senderAvatar ? (
               <img 
@@ -34,40 +104,55 @@ export default function MessageBubble({ message, isMine }) {
         {/* Nội dung tin nhắn */}
         <div className={`flex flex-col ${isMine ? 'items-end' : 'items-start'}`}>
           
-          {/* Tên người gửi (Chỉ hiện trong nhóm và không phải của mình) */}
-          {!isMine && (
+          {/* Tên người gửi (Chỉ hiện trong Group và không phải của mình) */}
+          {showAvatar && !isMine && (
             <span className="text-[11px] font-bold text-gray-500 mb-1 ml-1">{senderName}</span>
           )}
           
-          {/* BONG BÓNG CHAT */}
-          <div 
-            className={`px-4 py-2.5 text-[14px] leading-relaxed break-words whitespace-pre-wrap shadow-sm font-medium ${
-              isMine 
-                ? 'bg-brand-mint text-black rounded-2xl rounded-br-sm' // Tin của mình: Nền Mint Green, chữ Đen
-                : 'bg-white border border-gray-200 text-black rounded-2xl rounded-bl-sm' // Tin người khác: Nền Trắng, viền xám, chữ Đen
-            }`}
-          >
-            {message.content}
+          <div className="flex items-center gap-2">
+            {/* Nút Menu Thu hồi (chỉ hiện khi hover) */}
+            {canRevoke && isHovered && (
+              <Dropdown menu={{ items: menuItems }} trigger={['click']} placement="bottomRight">
+                <button className="p-1 rounded-full hover:bg-gray-200 text-gray-400 transition">
+                  <MoreVertical className="w-4 h-4" />
+                </button>
+              </Dropdown>
+            )}
+
+            {/* BONG BÓNG CHAT */}
+            <div className={`px-4 py-2.5 text-[14px] leading-relaxed break-words shadow-sm font-medium ${bubbleClass}`}>
+              <MessageItem message={message} isMine={isMine} />
+            </div>
           </div>
           
-          {/* THỜI GIAN & TRẠNG THÁI (Đã đọc / Chưa đọc) */}
+          {/* THỜI GIAN & TRẠNG THÁI (Đã gửi / Đã nhận / Đã xem) */}
           <div className={`flex items-center gap-1.5 mt-1 ${isMine ? 'mr-1 flex-row-reverse' : 'ml-1'}`}>
             <span className="text-[10px] text-gray-400 font-bold">
               {timeString}
             </span>
             
             {isMine && (
-              <span className={`flex items-center ${isRead ? 'text-blue-500' : 'text-gray-400'}`}>
+              <span className="flex items-center gap-1">
                 {isRead ? (
-                  <CheckCheck className="w-3.5 h-3.5" /> // Đã đọc (2 dấu tick xanh)
+                  <>
+                    <CheckCheck className="w-3 h-3 text-blue-500" />
+                    <span className="text-[10px] text-blue-500 font-semibold">Đã xem</span>
+                  </>
+                ) : isDelivered ? (
+                  <>
+                    <CheckCheck className="w-3 h-3 text-gray-500" />
+                    <span className="text-[10px] text-gray-500 font-semibold">Đã nhận</span>
+                  </>
                 ) : (
-                  <Check className="w-3.5 h-3.5" />     // Chưa đọc (1 dấu tick xám)
+                  <>
+                    <Check className="w-3 h-3 text-gray-400" />
+                    <span className="text-[10px] text-gray-400 font-semibold">Đã gửi</span>
+                  </>
                 )}
               </span>
             )}
           </div>
         </div>
-
       </div>
     </div>
   );
