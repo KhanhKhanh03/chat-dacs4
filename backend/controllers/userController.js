@@ -655,3 +655,25 @@ exports.deleteDepartment = async (req, res) => {
     res.status(500).json({ message: err.message });
   }
 };
+// ============================================================
+// 5. LẤY DANH SÁCH NHÂN VIÊN CƠ BẢN (Dành cho mọi user)
+// ============================================================
+/**
+ * GET /api/users/basic-list
+ * Lấy danh sách nhân viên cơ bản để chọn (Calendar, Task, Share)
+ */
+exports.getBasicUsersList = async (req, res) => {
+  try {
+    // Chỉ lấy các trường cần thiết, bảo mật thông tin
+    const users = await User.find({ status: 'active' })
+      .select('_id fullName avatar employeeId role department level')
+      .populate('department', 'name')
+      .sort({ fullName: 1 })
+      .lean();
+
+    res.json(users);
+  } catch (err) {
+    console.error('getBasicUsersList error:', err);
+    res.status(500).json({ message: err.message });
+  }
+};

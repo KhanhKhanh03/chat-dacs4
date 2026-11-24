@@ -73,11 +73,12 @@ export default function DocumentPage() {
   useEffect(() => { fetchFiles(); }, [activeTab, searchText, sortBy]);
     
   // Hàm mở Modal Share và lấy danh sách nhân viên thật
+    // Hàm mở Modal Share và lấy danh sách nhân viên thật
   const openShareModal = async () => {
     setIsShareOpen(true);
     try {
-      // Gọi API thật lấy danh sách nhân viên từ Backend
-      const res = await axiosClient.get('/admin/users');
+      // Đổi thành API dành cho mọi nhân viên
+      const res = await axiosClient.get('/users/basic-list'); // <-- Đã sửa
       
       // Lọc bỏ tài khoản đang đăng nhập ra khỏi danh sách (không tự share cho chính mình)
       const filteredUsers = res.data.filter(u => u._id !== user?._id);
@@ -192,16 +193,36 @@ export default function DocumentPage() {
     }
   };
     // Hàm ép trình duyệt tải file xuống thay vì mở tab
-  const handleDownload = async (url, fileName) => {
+    const handleDownload = async (file, fileName) => {
     try {
       messageApi.open({ key: 'download', type: 'loading', content: 'Downloading...' });
-      const response = await fetch(`http://localhost:5000${url}`);
-      const blob = await response.blob();
-      const downloadUrl = window.URL.createObjectURL(blob);
-      
+      let downloadUrl = '';
+
+      // 1. Nếu file lưu dạng Base64
+      if (file.data) {
+        const arr = file.data.split(',');
+        const mime = arr[0].match(/:(.*?);/)[1];
+        const bstr = atob(arr[1]);
+        let n = bstr.length;
+        const u8arr = new Uint8Array(n);
+        while (n--) {
+          u8arr[n] = bstr.charCodeAt(n);
+        }
+        const blob = new Blob([u8arr], { type: mime });
+        downloadUrl = window.URL.createObjectURL(blob);
+      } 
+      // 2. Nếu file lưu dạng URL (tương thích file cũ)
+      else if (file.url) {
+        const response = await fetch(`http://localhost:5000${file.url}`);
+        const blob = await response.blob();
+        downloadUrl = window.URL.createObjectURL(blob);
+      } else {
+        throw new Error('No data');
+      }
+
       const a = document.createElement('a');
       a.href = downloadUrl;
-      a.download = fileName; // Ép tên file khi tải về
+      a.download = fileName; 
       document.body.appendChild(a);
       a.click();
       a.remove();
@@ -376,10 +397,10 @@ export default function DocumentPage() {
                       
                       {/* NẾU LÀ ẢNH: Hiển thị thumbnail thay vì icon nền đỏ */}
                       {file.type === 'img' ? (
-                        <div className="h-32 w-full bg-gray-100 overflow-hidden relative">
-                          <img src={`http://localhost:5000${file.url}`} alt={file.name} className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300" />
-                        </div>
-                                            ) : (
+  <div className="h-32 w-full bg-gray-100 overflow-hidden relative">
+    <img src={file.data || `http://localhost:5000${file.url}`} alt={file.name} className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300" />
+  </div>
+) : (
                         <div className={`h-32 flex items-center justify-center ${fileInfo.bg}`}>
                           <Icon size={40} className={fileInfo.color} />
                         </div>
@@ -474,17 +495,17 @@ export default function DocumentPage() {
       {/* ================= MODAL PREVIEW FILE ================= */}
       <Modal open={!!previewFile} onCancel={() => setPreviewFile(null)} footer={null} width="90%" style={{ top: 20 }} centered title={<span className="font-bold text-[#20352A]">{previewFile?.name}</span>}>
   {previewFile?.type === 'img' ? (
-    <div className="flex justify-center bg-gray-900 rounded-xl overflow-hidden">
-      <img src={`http://localhost:5000${previewFile.url}`} alt="preview" className="max-h-[80vh] object-contain" />
-    </div>
-  ) : previewFile?.type === 'pdf' ? (
-    <iframe src={`http://localhost:5000${previewFile.url}`} className="w-full h-[80vh] rounded-xl border border-gray-200" title="pdf-preview" />
+  <div className="flex justify-center bg-gray-900 rounded-xl overflow-hidden">
+    <img src={previewFile.data || `http://localhost:5000${previewFile.url}`} alt="preview" className="max-h-[80vh] object-contain" />
+  </div>
+) : previewFile?.type === 'pdf' ? (
+  <iframe src={previewFile.data || `http://localhost:5000${previewFile.url}`} className="w-full h-[80vh] rounded-xl border border-gray-200" title="pdf-preview" />
         ) : (
           <div className="py-20 text-center text-gray-500">
             <FileText size={48} className="mx-auto text-gray-300 mb-4" />
             <p className="font-bold text-lg">Preview not available</p>
             <p className="text-sm mt-1">Please download the file to view it on your device.</p>
-            <Button onClick={() => window.open(`http://localhost:5000${previewFile.url}`, '_blank')} className="mt-6 bg-[#285C43] text-white rounded-lg">Download Now</Button>
+            <Button onClick={() => handleDownload(previewFile, previewFile.name)} className="mt-6 bg-[#285C43] text-white rounded-lg">Download Now</Button>
           </div>
         )}
       </Modal>
@@ -516,11 +537,11 @@ export default function DocumentPage() {
                                     <div className="max-h-32 overflow-y-auto space-y-2 pr-1 custom-scrollbar">
                     {selectedFile.versions.map((v, i) => (
                       <div 
-                        key={i} 
-                        onClick={() => handleDownload(v.url, `v${v.version}_${selectedFile.name}`)}
-                        className="flex justify-between items-center text-xs bg-gray-50 p-2 rounded-lg hover:bg-gray-200 cursor-pointer transition group"
-                        title="Click to download this version"
-                      >
+  key={i} 
+  onClick={() => handleDownload(v, `v${v.version}_${selectedFile.name}`)} // <-- Sửa thành v (biến của version hiện tại)
+  className="flex justify-between items-center text-xs bg-gray-50 p-2 rounded-lg hover:bg-gray-200 cursor-pointer transition group"
+  title="Click to download this version"
+>
                         <div className="flex items-center gap-2">
                           <span className="font-bold text-gray-800">Version {v.version}.0</span>
                           {/* Đánh dấu bản mới nhất */}
@@ -540,7 +561,7 @@ export default function DocumentPage() {
              )}
 
                           <div className="flex gap-2 mt-8">
-               <Button block onClick={() => handleDownload(selectedFile.url, selectedFile.name)} icon={<Download size={16}/>} className="h-10 rounded-lg font-semibold border-[#D7E0D9]">Download</Button>
+               <Button block onClick={() => handleDownload(selectedFile, selectedFile.name)} icon={<Download size={16}/>} className="h-10 rounded-lg font-semibold border-[#D7E0D9]">Download</Button>
                <Button block onClick={() => { setRenameValue(selectedFile.name); setIsRenameOpen(true); }} icon={<Edit size={16}/>} className="h-10 rounded-lg font-semibold border-[#D7E0D9]">Rename</Button>
                
                {/* THÊM NÚT SHARE Ở ĐÂY */}
