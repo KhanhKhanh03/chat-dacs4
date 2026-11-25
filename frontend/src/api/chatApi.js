@@ -6,7 +6,13 @@ import axiosClient from './axiosClient';
 const chatApi = {
   // ==================== CONVERSATIONS ====================
   getConversations: () => axiosClient.get('/chat/conversations'),
+  
+  // Dùng để mở/tạo chat 1-1
   getOrCreateDirect: (userId) => axiosClient.post(`/chat/direct/${userId}`),
+  
+  // Alias (Tên thay thế) - Để phòng trường hợp code cũ gọi tên này
+  openDirectConversation: (userId) => axiosClient.post(`/chat/direct/${userId}`),
+  
   getConversationById: (conversationId) => axiosClient.get(`/chat/conversations/${conversationId}`),
   markAsRead: (conversationId, messageId) => axiosClient.post(`/chat/conversations/${conversationId}/read`, { messageId }),
 
@@ -22,8 +28,11 @@ const chatApi = {
     });
   },
   sendLink: (conversationId, url) => axiosClient.post(`/chat/conversations/${conversationId}/messages/link`, { url }),
-  deleteMessage: (conversationId, messageId) => axiosClient.delete(`/chat/conversations/${conversationId}/messages/${messageId}`),
-  revokeMessage: (messageId) => axiosClient.delete(`/chat/messages/${messageId}/revoke`),
+  
+  // Sửa lại đường dẫn Delete & Revoke cho khớp với Backend Routes
+  deleteMessage: (messageId) => axiosClient.delete(`/chat/messages/${messageId}`),
+  revokeMessage: (messageId) => axiosClient.delete(`/chat/messages/${messageId}`), // Khớp với router.delete('/messages/:messageId')
+  
   getFirstUnread: (conversationId) => axiosClient.get(`/chat/conversations/${conversationId}/unread-first`),
 
   // ==================== SEARCH & MEDIA ====================
@@ -55,9 +64,7 @@ const chatApi = {
   searchUsers: (keyword) => axiosClient.get('/users/search', { params: { q: keyword } }),
   getUserProfile: (userId) => axiosClient.get(`/users/${userId}/profile`),
   searchDepartments: (keyword) => axiosClient.get('/departments', { params: { q: keyword } }),
-  searchGroups: (keyword) => axiosClient.get('/chat/groups/search', { params: { q: keyword } }),
-  
-  // BỔ SUNG: Lấy danh sách Admin để chat
+  searchGroups: (keyword) => axiosClient.get(`/chat/groups/search`, { params: { q: keyword } }),
   getAdmins: () => axiosClient.get('/users/admins'),
 
   // ==================== SETTINGS ====================

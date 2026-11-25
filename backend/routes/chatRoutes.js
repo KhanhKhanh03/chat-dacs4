@@ -13,8 +13,8 @@ const { authenticate } = require('../middlewares/auth'); // middleware JWT
  * Tất cả route đều yêu cầu đăng nhập (authenticate)
  *
  * Lưu ý thứ tự route:
- * - Các route cụ thể (/unread, /search, /messages/:messageId) phải đặt TRƯỚC
- *   các route có param động (/:id) để tránh bị match nhầm.
+ * - Các route cụ thể (/unread, /search, /messages/:messageId, /files/:messageId) 
+ *   phải đặt TRƯỚC các route có param động (/:id) để tránh bị match nhầm.
  * ============================================================
  */
 
@@ -83,7 +83,7 @@ router.post(
   chatController.sendFileMessage
 );
 
-// Thu hồi tin nhắn (Đã bổ sung)
+// Thu hồi tin nhắn
 router.delete('/messages/:messageId', chatController.revokeMessage);
 
 // Đánh dấu đã đọc
@@ -107,6 +107,12 @@ router.get('/conversations/:id/images', chatController.getImages);
 
 // Link đã gửi
 router.get('/conversations/:id/links', chatController.getLinks);
+
+// Tải ảnh (Giải mã, trả về blob) - Dùng cho MessageItem
+router.get('/images/:messageId', chatController.getImageFile);
+
+// Tải file (Giải mã, trả về blob) - Dùng cho MessageItem
+router.get('/files/:messageId/download', chatController.downloadFile);
 
 // ============================================================
 // 5. GLOBAL (đặt sau các route cụ thể để tránh xung đột)

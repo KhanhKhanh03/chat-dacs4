@@ -1,21 +1,12 @@
 const Conversation = require('../models/Conversation');
 const Message = require('../models/Message');
 const User = require('../models/User');
+const Document = require('../models/Document'); // ⭐ ĐÃ THÊM IMPORT NÀY
 const cryptoService = require('./cryptoService');
 
 /**
  * ============================================================
  * CHAT SERVICE
- * ------------------------------------------------------------
- * Chứa logic nghiệp vụ chính:
- * - Tạo/lấy conversation (private, department, group)
- * - Gửi tin nhắn (text, file, image, link) - CÓ MÃ HÓA
- * - Thu hồi tin nhắn (giới hạn 1 giờ)
- * - Đánh dấu đã đọc
- * - Quản lý group (transfer manager, kick, leave, đổi avatar)
- * - Tìm kiếm tin nhắn (giải mã trước khi tìm)
- * - Lấy file/ảnh/link đã gửi
- * - Đếm tin chưa đọc
  * ============================================================
  */
 
@@ -234,9 +225,8 @@ class ChatService {
 
     const conv = await this.getConversationById(conversationId, senderId);
 
-    // 1. Tạo chữ ký (Hash) để kiểm tra toàn vẹn sau này
+    // 1. Tạo chữ ký (Hash)
     const signature = cryptoService.generateSignature(content.trim());
-    
     // 2. Mã hóa nội dung
     const encryptedContent = cryptoService.encryptText(content.trim());
 
@@ -254,11 +244,10 @@ class ChatService {
     conv.markRead(senderId);
     await conv.save();
 
-    // Trả về bản ghi đã giải mã để Frontend hiển thị ngay lập tức
     const populated = await Message.findById(message._id).populate('senderId', 'fullName avatar').lean();
     return {
       ...populated,
-      content: content.trim(), // Nội dung gốc (đã giải mã)
+      content: content.trim(), // Nội dung gốc
     };
   }
 
@@ -273,7 +262,7 @@ class ChatService {
       conversationId,
       senderId,
       type,
-      content: '', // File không có content text
+      content: '',
       fileUrl: url,
       fileName: name,
       fileSize: size || null,
@@ -290,26 +279,37 @@ class ChatService {
     return populated;
   }
 
+  /**
+   * Thu hồi tin nhắn (Hard Delete)
+   * - Xóa Document (nếu là file/ảnh)
+   * - Xóa vĩnh viễn Message khỏi DB
+   */
   async revokeMessage(messageId, userId) {
-    const message = await Message.findById(messageId);
-    if (!message) throw new Error('Tin nhắn không tồn tại');
-    if (message.senderId.toString() !== userId.toString()) {
-      throw new Error('Bạn không có quyền thu hồi tin nhắn này');
+    try {
+      const message = await Message.findById(messageId);
+      if (!message) throw new Error('Không tìm thấy tin nhắn hoặc tin nhắn đã bị thu hồi');
+
+      // Chỉ người gửi mới được thu hồi
+      if (message.senderId.toString() !== userId.toString()) {
+        throw new Error('Bạn không có quyền thu hồi tin nhắn này');
+      }
+
+      const conversationId = message.conversationId;
+
+      // 1. Nếu là tin nhắn file/ảnh -> Xóa Document tương ứng
+      if ((message.type === 'file' || message.type === 'image') && message.fileId) {
+        await Document.findByIdAndDelete(message.fileId);
+      }
+
+      // 2. Xóa vĩnh viễn tin nhắn khỏi Database (Hard Delete)
+      await Message.findByIdAndDelete(messageId);
+
+      // 3. Trả về thông tin để Controller cập nhật Socket
+      return { _id: messageId, conversationId };
+
+    } catch (error) {
+      throw error;
     }
-
-    const now = new Date();
-    const diffInMinutes = (now - new Date(message.createdAt)) / (1000 * 60);
-    if (diffInMinutes > 60) {
-      throw new Error('Chỉ có thể thu hồi tin nhắn trong vòng 1 giờ');
-    }
-
-    message.deleted = true;
-    message.content = cryptoService.encryptText('Tin nhắn đã bị thu hồi');
-    message.type = 'system';
-    await message.save();
-
-    // Trả về dạng đã giải mã để Frontend dùng luôn
-    return { ...message.toObject(), content: 'Tin nhắn đã bị thu hồi' };
   }
 
   async _createSystemMessage(conversationId, senderId, content) {
@@ -329,7 +329,7 @@ class ChatService {
       lastMessageAt: new Date(),
     });
 
-    return { ...message.toObject(), content }; // Trả về content gốc
+    return { ...message.toObject(), content };
   }
 
   async getMessages(conversationId, userId, { before = null, limit = 30 } = {}) {
@@ -347,7 +347,6 @@ class ChatService {
       .populate('senderId', 'fullName avatar role')
       .lean();
 
-    // GIẢI MÃ NỘI DUNG
     const decryptedMessages = messages.map((msg) => ({
       ...msg,
       content: msg.content ? cryptoService.decryptText(msg.content) : '',

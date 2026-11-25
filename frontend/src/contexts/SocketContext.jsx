@@ -8,7 +8,7 @@ const SocketContext = createContext(null);
 const SOCKET_URL = 'http://localhost:5000';
 
 export const SocketProvider = ({ children }) => {
-  const { user, token, loading } = useAuth();
+  const { user, token } = useAuth();
 
   const socketRef = useRef(null);
   const [isConnected, setIsConnected] = useState(false);
@@ -37,7 +37,7 @@ export const SocketProvider = ({ children }) => {
     // Tạo kết nối mới
     const socket = io(SOCKET_URL, {
       auth: { token: currentToken },
-      transports: ['polling', 'websocket'], // Chỉ dùng websocket để tránh lỗi fallback
+      transports: ['websocket', 'polling'], // Ưu tiên websocket
       reconnection: true,
       reconnectionAttempts: Infinity,
       reconnectionDelay: 1000,
@@ -108,65 +108,7 @@ export const SocketProvider = ({ children }) => {
       socketRef.current = null;
       setIsConnected(false);
     };
-  }, [userId, token]); // <-- Chỉ phụ thuộc vào userId và token
-
-  // ==================== CẬP NHẬT TOKEN KHI REFRESH ====================
-  
-// ==================== KHỞI TẠO TỪ LOCALSTORAGE ====================
-useEffect(() => {
-  let mounted = true;
-
-  const initializeAuth = async () => {
-    try {
-      const storedToken = localStorage.getItem('token');
-      const storedUser = localStorage.getItem('user');
-
-      if (!storedToken || !storedUser) {
-        if (mounted) {
-          setUser(null);
-          setToken(null);
-        }
-        return;
-      }
-
-      const res = await axiosClient.get('/auth/me');
-
-      const freshUser = res?.data?.user || res?.data;
-      const newToken = localStorage.getItem('token') || storedToken;
-
-      if (mounted) {
-        if (freshUser) {
-          setUser(freshUser);
-          localStorage.setItem('user', JSON.stringify(freshUser));
-        }
-
-        setToken(newToken);
-      }
-    } catch (error) {
-      console.error('Auth initialization failed:', error);
-
-      localStorage.removeItem('token');
-      localStorage.removeItem('refreshToken');
-      localStorage.removeItem('user');
-
-      if (mounted) {
-        setUser(null);
-        setToken(null);
-      }
-    } finally {
-      if (mounted) {
-        setLoading(false);
-      }
-    }
-  };
-
-  initializeAuth();
-
-  return () => {
-    mounted = false;
-  };
-}, []);
-
+  }, [userId, token]); // Chỉ phụ thuộc vào userId và token
 
   // ==================== HELPER METHODS ====================
   const emit = useCallback((event, data, callback) => {

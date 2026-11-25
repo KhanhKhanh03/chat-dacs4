@@ -39,6 +39,11 @@ const messageSchema = new mongoose.Schema(
     },
 
     // ==================== FILE / ẢNH (ĐÃ MÃ HÓA VẬT LÝ) ====================
+    fileId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'Document',
+      default: null,
+    },
     fileUrl: {
       type: String,
       default: null,

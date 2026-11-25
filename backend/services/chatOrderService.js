@@ -3,45 +3,32 @@ const Message = require('../models/Message');
 const User = require('../models/User');
 const Department = require('../models/Department');
 const mongoose = require('mongoose');
-const cryptoService = require('./cryptoService'); // Import CryptoService để giải mã
+const cryptoService = require('./cryptoService'); 
 
 /**
  * ============================================================
  * CHAT ORDER SERVICE
  * ------------------------------------------------------------
- * Chịu trách nhiệm:
- * 1. Sắp xếp list chat của user theo đúng thứ tự yêu cầu:
- *    - Department conversation (phòng ban hiện tại) — ĐẦU TIÊN
- *    - Direct conversations đã có tin nhắn — sort lastMessageAt DESC
- *    - Direct conversations mặc định (cùng department, chưa chat) — manager trước, tên A-Z
- *    - Group conversations — sort lastMessageAt DESC
- *    - Admin conversation — GHIM CỐ ĐỊNH Ở CUỐI
- * 2. Xử lý khi admin đổi department của user:
- *    - Department mới lên đầu
- *    - Chat cũ (có tin nhắn) xuống dưới
- *    - Tin nhắn KHÔNG mất
- * 3. Tự tạo conversation mặc định khi user login lần đầu
+ * Logic sắp xếp list chat:
+ * 1. Department conversation (phòng ban hiện tại) — ĐẦU TIÊN
+ * 2. Manager (chat 1-1 với quản lý) — chưa có tin nhắn
+ * 3. Các đoạn chat ĐÃ CÓ TIN NHẮN (private, group, admin) — Sort lastMessageAt DESC
+ * 4. Group conversations chưa có tin nhắn — Sort theo tên A-Z
+ * 5. User mặc định (cùng department chưa chat, admin chưa chat) — Sort theo tên A-Z
  * ============================================================
  */
 
 class ChatOrderService {
-  /**
-   * Lấy danh sách chat đã sắp xếp cho 1 user
-   * @param {String} userId - ID của user
-   * @returns {Array} Danh sách conversation đã sort + metadata
-   */
   async getChatListForUser(userId) {
-    // 1. Lấy thông tin user hiện tại
     const user = await User.findById(userId).populate('department', 'name');
     if (!user) throw new Error('User not found');
 
     // 2. Đảm bảo các conversation mặc định đã tồn tại
     await this.ensureDefaultConversations(user);
 
-    // 3. Lấy tất cả conversation mà user tham gia (chưa archive)
+    // 3. Lấy tất cả conversation mà user tham gia (BỎ ĐIỀU KIỆN isArchived để tránh bị ẩn nhầm)
     const allConversations = await Conversation.find({
       'members.user': userId,
-      'members.isArchived': { $ne: true },
     })
       .populate('lastMessage')
       .populate('members.user', 'fullName avatar role isOnline lastActiveAt department')
@@ -50,18 +37,18 @@ class ChatOrderService {
 
     // 4. Phân loại conversation
     const departmentConv = [];
-    const directChatted = [];
-    const directDefault = [];
-    const groupConvs = [];
-    const adminConv = [];
+    const managerConvs = [];
+    const chattedConvs = []; 
+    const groupDefault = [];
+    const defaultConvs = [];
 
-    // Lấy danh sách admin IDs để nhận diện admin conversation
+    // Lấy danh sách admin IDs
     const adminUsers = await User.find({ role: 'admin', status: 'active' })
       .select('_id')
       .lean();
     const adminIds = adminUsers.map((a) => a._id.toString());
 
-    // Lấy danh sách user cùng department (để nhận diện direct mặc định)
+    // Lấy danh sách user cùng department
     const deptMembers = await User.find({
       department: user.department?._id,
       status: 'active',
@@ -72,7 +59,11 @@ class ChatOrderService {
     const deptMemberIds = new Set(deptMembers.map((m) => m._id.toString()));
 
     for (const conv of allConversations) {
-      // GIẢI MÃ TIN NHẮN CUỐI CÙNG (Nếu có)
+      // Bỏ qua nếu cuộc trò chuyện đã bị archive bởi chính user này
+      const myMember = conv.members.find((m) => (m.user?._id || m.user)?.toString() === userId.toString());
+      if (myMember?.isArchived) continue;
+
+      // Giải mã tin nhắn cuối
       if (conv.lastMessage && conv.lastMessage.content) {
         conv.lastMessage.content = cryptoService.decryptText(conv.lastMessage.content);
       }
@@ -83,95 +74,88 @@ class ChatOrderService {
           departmentConv.push(conv);
         }
       } else if (conv.type === 'group') {
-        groupConvs.push(conv);
+        if (conv.lastMessage) {
+          chattedConvs.push(conv); // Group đã có tin nhắn
+        } else {
+          groupDefault.push(conv); // Group chưa có tin nhắn
+        }
       } else if (conv.type === 'private') {
-        // Xác định "người kia" trong conversation
         const otherMember = conv.members.find(
           (m) => (m.user?._id || m.user)?.toString() !== userId.toString()
         );
         if (!otherMember) continue;
 
-        const otherId = (otherMember.user?._id || otherMember.user)?.toString();
+        const otherUser = otherMember.user;
+        const otherId = (otherUser?._id || otherUser)?.toString();
         const isAdminConv = adminIds.includes(otherId);
         const hasMessages = !!conv.lastMessage;
 
-        if (isAdminConv) {
-          // Conversation với admin -> ghim cuối (dù có tin nhắn hay chưa)
-          adminConv.push(conv);
-        } else if (hasMessages) {
-          // Direct đã có tin nhắn -> nhóm 2
-          directChatted.push(conv);
-        } else if (deptMemberIds.has(otherId)) {
-          // Direct mặc định cùng department, chưa chat -> nhóm 3
-          directDefault.push(conv);
+        if (hasMessages) {
+          // Bất kể là Manager, Admin, Employee, đã chat là gom chung 1 nhóm
+          chattedConvs.push(conv); 
+        } else if (otherUser?.role === 'manager') {
+          // Chưa chat và đối phương là Manager -> Nhóm 2
+          managerConvs.push(conv);
+        } else if (deptMemberIds.has(otherId) || isAdminConv) {
+          // User cùng phòng hoặc Admin chưa chat -> Nhóm 5
+          defaultConvs.push(conv);
         }
       }
     }
 
     // 5. Sắp xếp từng nhóm
 
-    // Nhóm 1: Department — chỉ có 1, không cần sort
+    // Nhóm 1: Department
     departmentConv.sort((a, b) => {
       const aTime = a.lastMessageAt ? new Date(a.lastMessageAt).getTime() : 0;
       const bTime = b.lastMessageAt ? new Date(b.lastMessageAt).getTime() : 0;
       return bTime - aTime;
     });
 
-    // Nhóm 2: Direct đã chat — sort lastMessageAt DESC
-    directChatted.sort((a, b) => {
-      const aTime = a.lastMessageAt ? new Date(a.lastMessageAt).getTime() : 0;
-      const bTime = b.lastMessageAt ? new Date(b.lastMessageAt).getTime() : 0;
-      return bTime - aTime;
-    });
-
-    // Nhóm 3: Direct mặc định — manager trước, employee sau, tên A-Z
+    // Nhóm 2: Manager chưa chat — Sort theo tên A-Z
     const deptMemberMap = new Map(deptMembers.map((m) => [m._id.toString(), m]));
-    directDefault.sort((a, b) => {
-      const aOther = a.members.find(
-        (m) => (m.user?._id || m.user)?.toString() !== userId.toString()
-      );
-      const bOther = b.members.find(
-        (m) => (m.user?._id || m.user)?.toString() !== userId.toString()
-      );
+    managerConvs.sort((a, b) => {
+      const aOther = a.members.find((m) => (m.user?._id || m.user)?.toString() !== userId.toString());
+      const bOther = b.members.find((m) => (m.user?._id || m.user)?.toString() !== userId.toString());
       if (!aOther || !bOther) return 0;
-
-      const aOtherId = (aOther.user?._id || aOther.user)?.toString();
-      const bOtherId = (bOther.user?._id || bOther.user)?.toString();
-
-      const aInfo = deptMemberMap.get(aOtherId);
-      const bInfo = deptMemberMap.get(bOtherId);
-
-      const roleOrder = { manager: 0, employee: 1, admin: 2 };
-      const aRole = roleOrder[aInfo?.role] ?? 3;
-      const bRole = roleOrder[bInfo?.role] ?? 3;
-      if (aRole !== bRole) return aRole - bRole;
-
-      const aName = (aInfo?.fullName || aOther.user?.fullName || '').toLowerCase();
-      const bName = (bInfo?.fullName || bOther.user?.fullName || '').toLowerCase();
+      const aName = (aOther.user?.fullName || '').toLowerCase();
+      const bName = (bOther.user?.fullName || '').toLowerCase();
       return aName.localeCompare(bName);
     });
 
-    // Nhóm 4: Group — sort lastMessageAt DESC
-    groupConvs.sort((a, b) => {
+    // Nhóm 3: Đã có tin nhắn (Gộp chung mọi thể loại) - Sort mới nhất lên đầu
+    chattedConvs.sort((a, b) => {
       const aTime = a.lastMessageAt ? new Date(a.lastMessageAt).getTime() : 0;
       const bTime = b.lastMessageAt ? new Date(b.lastMessageAt).getTime() : 0;
       return bTime - aTime;
     });
 
-    // Nhóm 5: Admin — ghim cuối, sort lastMessageAt DESC (nếu có nhiều admin)
-    adminConv.sort((a, b) => {
-      const aTime = a.lastMessageAt ? new Date(a.lastMessageAt).getTime() : 0;
-      const bTime = b.lastMessageAt ? new Date(b.lastMessageAt).getTime() : 0;
-      return bTime - aTime;
+    // Nhóm 4: Group chưa chat - Sort theo tên A-Z
+    groupDefault.sort((a, b) => (a.name || '').localeCompare(b.name || ''));
+
+    // Nhóm 5: User mặc định chưa chat - Sort theo tên A-Z
+    defaultConvs.sort((a, b) => {
+      const aOther = a.members.find((m) => (m.user?._id || m.user)?.toString() !== userId.toString());
+      const bOther = b.members.find((m) => (m.user?._id || m.user)?.toString() !== userId.toString());
+      if (!aOther || !bOther) return 0;
+      
+      const roleOrder = { manager: 0, employee: 1, admin: 2 };
+      const aRole = roleOrder[aOther.user?.role] ?? 3;
+      const bRole = roleOrder[bOther.user?.role] ?? 3;
+      if (aRole !== bRole) return aRole - bRole;
+
+      const aName = (aOther.user?.fullName || '').toLowerCase();
+      const bName = (bOther.user?.fullName || '').toLowerCase();
+      return aName.localeCompare(bName);
     });
 
     // 6. Gộp lại theo đúng thứ tự
     const ordered = [
       ...departmentConv,
-      ...directChatted,
-      ...directDefault,
-      ...groupConvs,
-      ...adminConv,
+      ...managerConvs,
+      ...chattedConvs,
+      ...groupDefault,
+      ...defaultConvs,
     ];
 
     // 7. Bổ sung metadata cho từng conversation
@@ -248,10 +232,7 @@ class ChatOrderService {
   }
 
   /**
-   * Đảm bảo các conversation mặc định đã tồn tại:
-   * - Department conversation của department hiện tại
-   * - Direct conversation với tất cả admin
-   * - Direct conversation với tất cả member cùng department
+   * Đảm bảo các conversation mặc định đã tồn tại
    */
   async ensureDefaultConversations(user) {
     if (!user.department) return;
@@ -268,7 +249,7 @@ class ChatOrderService {
       await deptConv.save();
     }
 
-    // 2. Direct conversation với admin (cố định)
+    // 2. Direct conversation với admin
     const admins = await User.find({ role: 'admin', status: 'active' })
       .select('_id')
       .lean();
@@ -277,7 +258,25 @@ class ChatOrderService {
       await Conversation.findOrCreatePrivate(user._id, admin._id);
     }
 
-    // 3. Direct conversation với member cùng department (mặc định)
+    // ⭐ 3. Direct conversation với TẤT CẢ Manager (không phân biệt phòng ban)
+    // Sửa lại: Bỏ điều kiện department để tìm được manager ở phòng khác (nếu có)
+    const managers = await User.find({
+      role: 'manager',
+      status: 'active',
+      _id: { $ne: user._id },
+    }).select('_id').lean();
+
+    for (const manager of managers) {
+      const conv = await Conversation.findOrCreatePrivate(user._id, manager._id);
+      // Nếu trước đó cuộc trò chuyện này bị archive (do đổi phòng), ta bỏ archive đi
+      const myMember = conv.getMember(user._id);
+      if (myMember && myMember.isArchived) {
+        myMember.isArchived = false;
+        await conv.save();
+      }
+    }
+
+    // 4. Direct conversation với member cùng department (mặc định)
     const deptMembers = await User.find({
       department: user.department._id,
       status: 'active',
@@ -287,23 +286,23 @@ class ChatOrderService {
       .lean();
 
     for (const m of deptMembers) {
-      await Conversation.findOrCreatePrivate(user._id, m._id);
+      const conv = await Conversation.findOrCreatePrivate(user._id, m._id);
+      const myMember = conv.getMember(user._id);
+      if (myMember && myMember.isArchived) {
+        myMember.isArchived = false;
+        await conv.save();
+      }
     }
   }
 
   /**
-   * Xử lý khi admin đổi department của user:
-   * - Department cũ -> archive (ẩn khỏi list)
-   * - Department mới -> tạo/join conversation mới
-   * - Direct conversation với người KHÔNG còn cùng department + chưa có tin nhắn -> archive
-   * - Direct conversation ĐÃ CÓ tin nhắn -> giữ nguyên (không archive)
-   * - Tin nhắn KHÔNG mất
+   * Xử lý khi admin đổi department của user
    */
   async handleDepartmentChange(userId, oldDepartmentId, newDepartmentId) {
     const user = await User.findById(userId).populate('department', 'name');
     if (!user) throw new Error('User not found');
 
-    // 1. Archive department conversation cũ (nếu có)
+    // 1. Archive department conversation cũ
     if (oldDepartmentId) {
       const oldDeptConv = await Conversation.findOne({
         type: 'company',
@@ -344,7 +343,6 @@ class ChatOrderService {
       'members.user': userId,
     }).populate('lastMessage');
 
-    // Lấy danh sách member của department mới
     const newDeptMembers = await User.find({
       department: newDepartmentId,
       status: 'active',
@@ -372,7 +370,6 @@ class ChatOrderService {
       } else if (!hasMessages) {
         myMember.isArchived = true;
       }
-      // Khác department + ĐÃ CÓ tin nhắn -> giữ nguyên (không archive)
     }
 
     await Promise.all(directConvs.map((c) => c.save()));
@@ -382,7 +379,6 @@ class ChatOrderService {
 
   /**
    * Đảm bảo department conversation tồn tại và user là member
-   * (dùng khi user login, gọi riêng nếu cần)
    */
   async ensureDepartmentConversation(userId) {
     const user = await User.findById(userId).populate('department', 'name');

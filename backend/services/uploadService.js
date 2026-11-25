@@ -13,15 +13,6 @@ const crypto = require('crypto');
  * - Avatar (user, group)
  * - Cover image (user)
  * - Task attachments
- *
- * Cấu trúc thư mục:
- *   uploads/
- *     chat/          <- file/ảnh chat
- *     documents/     <- tài liệu
- *     avatars/       <- avatar user + group
- *     covers/        <- cover image user
- *     tasks/         <- file đính kèm task
- *     temp/          <- file tạm (nếu cần)
  * ============================================================
  */
 
@@ -104,6 +95,27 @@ function ensureFolder(folder) {
 }
 
 /**
+ * ⭐ Hàm sửa lỗi font tiếng Việt (Sử dụng TextDecoder để dịch ngược)
+ */
+function fixFileName(name) {
+  if (!name) return name;
+  // Nếu tên file có chứa ký tự rác (♦, ♣, ♥, ♠) của lỗi encoding
+  if (/[♦♣♥♠]/.test(name)) {
+    try {
+      const bytes = new Uint8Array(name.split('').map((c) => c.charCodeAt(0)));
+      const decoded = new TextDecoder('utf-8').decode(bytes);
+      // Nếu giải mã thành công và không còn ký tự lỗi
+      if (decoded && !/[♦♣♥♠]/.test(decoded)) {
+        return decoded;
+      }
+    } catch (e) {
+      // Bỏ qua lỗi và trả về tên gốc
+    }
+  }
+  return name;
+}
+
+/**
  * Tạo tên file unique để tránh trùng
  * Format: <timestamp>_<random>_<originalName>
  */
@@ -179,8 +191,8 @@ function createUploader(folderType = 'chat') {
       cb(null, dir);
     },
     filename: (req, file, cb) => {
-      // Fix lỗi encoding tên file tiếng Việt
-      file.originalname = Buffer.from(file.originalname, 'latin1').toString('utf8');
+      // ⭐ Sửa lỗi encoding tên file tiếng Việt bằng hàm mạnh
+      file.originalname = fixFileName(file.originalname);
       cb(null, generateFileName(file.originalname));
     },
   });
@@ -237,7 +249,7 @@ function buildFileInfo(file, folderType = 'chat') {
 
   return {
     url,
-    name: file.originalname,
+    name: file.originalname, // Tên đã được fix font ở bước filename
     size: file.size,
     mimeType: file.mimetype,
     category: getFileCategory(file.mimetype),
@@ -291,6 +303,7 @@ module.exports = {
   formatFileSize,
   deleteFile,
   ensureFolder,
+  fixFileName, // Export thêm để dùng nếu cần
 
   // Constants (nếu cần)
   UPLOAD_ROOT,

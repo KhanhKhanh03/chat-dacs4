@@ -6,15 +6,13 @@ const Conversation = require('../models/Conversation');
 const Message = require('../models/Message');
 const User = require('../models/User');
 const Department = require('../models/Department');
+const Document = require('../models/Document');
 const fs = require('fs');
 const path = require('path');
 
 /**
  * ============================================================
  * CHAT CONTROLLER
- * ------------------------------------------------------------
- * Xử lý HTTP request/response cho module Chat.
- * Tích hợp mã hóa AES-256 cho Tin nhắn và File.
  * ============================================================
  */
 
@@ -52,7 +50,6 @@ exports.openDirectConversation = async (req, res) => {
       .lean();
 
     if (req.io) {
-      // Báo cho user kia biết để refresh list chat (nếu họ chưa có conversation này)
       req.io.to(`user:${userId}`).emit('chat:list:refresh');
     }
 
@@ -253,7 +250,7 @@ exports.getGroupMembers = async (req, res) => {
 };
 
 // ============================================================
-// 3. MESSAGES (CÓ XỬ LÝ FILE MÃ HÓA)
+// 3. MESSAGES
 // ============================================================
 
 exports.getMessages = async (req, res) => {
@@ -278,7 +275,6 @@ exports.sendMessage = async (req, res) => {
       return res.status(400).json({ message: 'Message content is required' });
     }
 
-    // Tự động nhận diện link
     const urlRegex = /^(https?:\/\/[^\s]+)$/i;
     if (type === 'text' && urlRegex.test(content.trim())) {
       type = 'link';
@@ -296,7 +292,6 @@ exports.sendMessage = async (req, res) => {
       type, content, linkPreview,
     });
 
-    // Lấy lại thông tin đầy đủ của Message (bao gồm senderId) để gửi qua Socket
     const populatedMessage = await Message.findById(message._id)
       .populate('senderId', 'fullName avatar role')
       .lean();
@@ -306,15 +301,7 @@ exports.sendMessage = async (req, res) => {
     }
 
     if (req.io) {
-      // 1. Bắn tin nhắn mới tới tất cả mọi người trong phòng chat (bao gồm cả người gửi)
       req.io.to(req.params.id.toString()).emit('message:new', populatedMessage);
-
-      // 2. Báo cho tất cả member trong conversation cập nhật lại Sidebar (tin nhắn cuối)
-      const conv = await Conversation.findById(req.params.id).select('members').lean();
-      conv?.members?.forEach((m) => {
-        const uid = (m.user?._id || m.user).toString();
-        req.io.to(`user:${uid}`).emit('chat:list:refresh');
-      });
     }
 
     res.status(201).json(populatedMessage);
@@ -327,21 +314,84 @@ exports.sendMessage = async (req, res) => {
 
 exports.sendFileMessage = async (req, res) => {
   try {
-    if (!req.file) {
-      return res.status(400).json({ message: 'No file uploaded' });
+    if (!req.file) return res.status(400).json({ message: 'No file uploaded' });
+
+    let fileBuffer;
+    if (req.file.buffer) {
+      fileBuffer = req.file.buffer;
+    } else if (req.file.path && fs.existsSync(req.file.path)) {
+      fileBuffer = fs.readFileSync(req.file.path);
+    } else {
+      return res.status(400).json({ message: 'File data not found' });
     }
 
-    const filePath = req.file.path;
-    const fileBuffer = fs.readFileSync(filePath);
-
+    let encryptedBuffer = fileBuffer;
     if (cryptoService && cryptoService.encryptFile) {
-      const encryptedBuffer = cryptoService.encryptFile(fileBuffer);
-      fs.writeFileSync(filePath, encryptedBuffer);
+      encryptedBuffer = cryptoService.encryptFile(fileBuffer);
     }
 
-    const fileInfo = uploadService.buildFileInfo(req.file, 'chat');
+    const base64Data = encryptedBuffer.toString('base64');
+    const mime = req.file.mimetype || 'application/octet-stream';
+    const isImage = mime.startsWith('image/');
+    
+    // Xử lý tên file tiếng Việt
+    let originalName = req.file.originalname;
+    try {
+      // Ép buộc decode từ latin1 sang utf8
+      const decodedName = Buffer.from(req.file.originalname, 'latin1').toString('utf8');
+      // Nếu chuỗi decode ra không rỗng thì lấy luôn
+      if (decodedName) {
+        originalName = decodedName;
+      }
+    } catch (e) {
+      console.error('Lỗi decode tên file:', e);
+    }
 
-    const message = await chatService.sendFileMessage(req.params.id, req.user._id, fileInfo);
+    let docType = 'other';
+    if (isImage) docType = 'img';
+    else if (mime === 'application/pdf') docType = 'pdf';
+    else if (mime.includes('word') || mime.includes('officedocument.wordprocessing')) docType = 'doc';
+    else if (mime.includes('excel') || mime.includes('spreadsheet')) docType = 'excel';
+
+    const doc = await Document.create({
+      name: originalName,
+      type: docType,
+      size: req.file.size,
+      url: '',
+      data: `data:${mime};base64,${base64Data}`,
+      folder: 'chat',
+      scope: 'department',
+      uploader: req.user._id,
+      task: null,
+      messageId: null,
+    });
+
+    const messageType = isImage ? 'image' : 'file';
+    const message = await Message.create({
+      conversationId: req.params.id,
+      senderId: req.user._id,
+      type: messageType,
+      content: '',
+      fileId: doc._id,
+      fileName: originalName,
+      fileSize: req.file.size,
+      mimeType: mime,
+    });
+
+    doc.messageId = message._id;
+    await doc.save();
+
+    const conv = await Conversation.findById(req.params.id);
+    if (conv) {
+      conv.lastMessage = message._id;
+      conv.lastMessageAt = new Date();
+      conv.markRead(req.user._id);
+      await conv.save();
+    }
+
+    if (req.file.path && fs.existsSync(req.file.path)) {
+      try { fs.unlinkSync(req.file.path); } catch (e) { /* ignore */ }
+    }
 
     const populatedMessage = await Message.findById(message._id)
       .populate('senderId', 'fullName avatar role')
@@ -349,32 +399,85 @@ exports.sendFileMessage = async (req, res) => {
 
     if (req.io) {
       req.io.to(req.params.id.toString()).emit('message:new', populatedMessage);
-      const conv = await Conversation.findById(req.params.id).select('members').lean();
-      conv?.members?.forEach((m) => {
-        const uid = (m.user?._id || m.user).toString();
-        req.io.to(`user:${uid}`).emit('chat:list:refresh');
-      });
     }
 
     res.status(201).json(populatedMessage);
   } catch (err) {
     console.error('sendFileMessage error:', err);
-    if (req.file) {
-      const fileInfo = uploadService.buildFileInfo(req.file, 'chat');
-      uploadService.deleteFile(fileInfo.url);
+    if (req.file?.path && fs.existsSync(req.file.path)) {
+      try { fs.unlinkSync(req.file.path); } catch (e) { /* ignore */ }
     }
     const status = err.message.includes('not a member') ? 403 : 400;
     res.status(status).json({ message: err.message });
   }
 };
 
+exports.getImageFile = async (req, res) => {
+  try {
+    const { messageId } = req.params;
+    const message = await Message.findById(messageId).populate('fileId');
+
+    if (!message) {
+      return res.status(404).json({ message: 'Message not found' });
+    }
+
+    const conv = await Conversation.findById(message.conversationId);
+    if (!conv || !conv.hasMember(req.user._id)) {
+      return res.status(403).json({ message: 'Bạn không có quyền xem ảnh này' });
+    }
+
+    let finalBuffer = null;
+    let mimeType = message.mimeType || 'image/jpeg';
+
+    if (message.fileId && message.fileId.data) {
+      const doc = message.fileId;
+      const match = /^data:(.+);base64,(.+)$/.exec(doc.data);
+      
+      if (match) {
+        const [, mime, b64] = match;
+        mimeType = mime || mimeType;
+        let rawBuffer = Buffer.from(b64, 'base64');
+
+        if (cryptoService && cryptoService.decryptFile) {
+          try { rawBuffer = cryptoService.decryptFile(rawBuffer); } catch (e) { console.error('Lỗi giải mã:', e); }
+        }
+        finalBuffer = rawBuffer;
+      }
+    }
+
+    if (!finalBuffer && message.fileUrl) {
+      const relativePath = message.fileUrl.replace('/uploads/', '');
+      const filePath = path.join(__dirname, '../uploads', relativePath);
+      
+      if (fs.existsSync(filePath)) {
+        let rawBuffer = fs.readFileSync(filePath);
+        if (cryptoService && cryptoService.decryptFile) {
+          try { rawBuffer = cryptoService.decryptFile(rawBuffer); } catch (e) { /* ignore */ }
+        }
+        finalBuffer = rawBuffer;
+      }
+    }
+
+    if (finalBuffer) {
+      res.setHeader('Content-Type', mimeType);
+      res.setHeader('Cache-Control', 'private, max-age=3600');
+      return res.send(finalBuffer);
+    }
+
+    return res.status(404).json({ message: 'Không tìm thấy file ảnh trên hệ thống' });
+  } catch (err) {
+    console.error('getImageFile error:', err);
+    res.status(500).json({ message: 'Lỗi khi tải ảnh' });
+  }
+};
+
 exports.downloadFile = async (req, res) => {
   try {
     const { messageId } = req.params;
-    const message = await Message.findById(messageId);
-    
-    if (!message || !message.fileUrl) {
-      return res.status(404).json({ message: 'File not found' });
+    const message = await Message.findById(messageId).populate('fileId');
+
+    if (!message) {
+      return res.status(404).json({ message: 'Message not found' });
     }
 
     const conv = await Conversation.findById(message.conversationId);
@@ -382,23 +485,47 @@ exports.downloadFile = async (req, res) => {
       return res.status(403).json({ message: 'Bạn không có quyền tải file này' });
     }
 
-    const relativePath = message.fileUrl.replace('/uploads/', '');
-    const filePath = path.join(__dirname, '../uploads', relativePath);
+    if (message.fileId && message.fileId.data) {
+      const doc = message.fileId;
+      const match = /^data:(.+);base64,(.+)$/.exec(doc.data);
+      if (!match) return res.status(400).json({ message: 'Invalid file data format' });
 
-    if (!fs.existsSync(filePath)) {
-      return res.status(404).json({ message: 'File not found on server' });
+      const [, mime, b64] = match;
+      let finalBuffer = Buffer.from(b64, 'base64');
+
+      if (cryptoService && cryptoService.decryptFile) {
+        finalBuffer = cryptoService.decryptFile(finalBuffer);
+      }
+
+      res.setHeader('Content-Type', mime || message.mimeType || 'application/octet-stream');
+      res.setHeader(
+        'Content-Disposition',
+        `attachment; filename="${encodeURIComponent(doc.name)}"`
+      );
+      res.setHeader('Content-Length', finalBuffer.length);
+      return res.send(finalBuffer);
     }
 
-    const encryptedBuffer = fs.readFileSync(filePath);
-    let finalBuffer = encryptedBuffer;
-    
-    if (cryptoService && cryptoService.decryptFile) {
-      finalBuffer = cryptoService.decryptFile(encryptedBuffer);
+    if (message.fileUrl) {
+      const relativePath = message.fileUrl.replace('/uploads/', '');
+      const filePath = path.join(__dirname, '../uploads', relativePath);
+      if (!fs.existsSync(filePath)) {
+        return res.status(404).json({ message: 'File not found on server' });
+      }
+      const encryptedBuffer = fs.readFileSync(filePath);
+      let finalBuffer = encryptedBuffer;
+      if (cryptoService && cryptoService.decryptFile) {
+        finalBuffer = cryptoService.decryptFile(encryptedBuffer);
+      }
+      res.setHeader('Content-Type', message.mimeType || 'application/octet-stream');
+      res.setHeader(
+        'Content-Disposition',
+        `attachment; filename="${encodeURIComponent(message.fileName)}"`
+      );
+      return res.send(finalBuffer);
     }
 
-    res.setHeader('Content-Type', message.mimeType || 'application/octet-stream');
-    res.setHeader('Content-Disposition', `attachment; filename="${encodeURIComponent(message.fileName)}"`);
-    res.send(finalBuffer);
+    return res.status(404).json({ message: 'File not found' });
   } catch (err) {
     console.error('downloadFile error:', err);
     res.status(500).json({ message: 'Lỗi khi tải file' });
@@ -408,19 +535,42 @@ exports.downloadFile = async (req, res) => {
 exports.revokeMessage = async (req, res) => {
   try {
     const { messageId } = req.params;
-    const message = await chatService.revokeMessage(messageId, req.user._id);
+    
+    // 1. Gọi service để xóa khỏi DB và lấy về ID cuộc trò chuyện
+    const { conversationId } = await chatService.revokeMessage(messageId, req.user._id);
 
     if (req.io) {
-      req.io.to(message.conversationId.toString()).emit('message:revoked', {
-        messageId: message._id, conversationId: message.conversationId,
+      // 2. Phát sự kiện thu hồi cho phòng chat (xóa khỏi màn hình của mọi người)
+      req.io.to(conversationId.toString()).emit('message:revoked', {
+        messageId: messageId,
+        conversationId: conversationId,
       });
-      const conv = await Conversation.findById(message.conversationId).select('members').lean();
+
+      // 3. Cập nhật lại tin nhắn cuối cùng (lastMessage) trong danh sách chat (Sidebar)
+      const conv = await Conversation.findById(conversationId).select('members').lean();
+      
+      // Tìm tin nhắn mới nhất còn lại trong DB để cập nhật lại
+      const latestMessage = await Message.findOne({ conversationId })
+        .sort({ createdAt: -1 })
+        .populate('senderId', 'fullName avatar')
+        .lean();
+
+      // Nếu tin nhắn mới nhất là text/link thì giải mã
+      if (latestMessage && (latestMessage.type === 'text' || latestMessage.type === 'link') && latestMessage.content) {
+        latestMessage.content = cryptoService.decryptText(latestMessage.content);
+      }
+
       conv?.members?.forEach((m) => {
         const uid = (m.user?._id || m.user).toString();
-        req.io.to(`user:${uid}`).emit('chat:list:refresh');
+        req.io.to(`user:${uid}`).emit('chat:update-last-message', {
+          conversationId: conversationId,
+          lastMessage: latestMessage ? latestMessage : null,
+          lastMessageAt: latestMessage ? latestMessage.createdAt : null,
+        });
       });
     }
-    res.json({ success: true, message });
+    
+    res.json({ success: true, message: 'Đã thu hồi và xóa tin nhắn' });
   } catch (err) {
     console.error('revokeMessage error:', err);
     res.status(400).json({ message: err.message });
@@ -434,8 +584,8 @@ exports.markAsRead = async (req, res) => {
 
     if (req.io) {
       req.io.to(req.params.id.toString()).emit('message:read', {
-        conversationId: req.params.id, 
-        userId: req.user._id, 
+        conversationId: req.params.id,
+        userId: req.user._id,
         readAt: result.readAt,
       });
     }

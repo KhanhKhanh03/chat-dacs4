@@ -17,6 +17,7 @@
     "antd": "^6.7.0",
     "axios": "^1.21.0",
     "dayjs": "^1.11.23",
+    "emoji-picker-react": "^5.1.4",
     "lucide-react": "^1.70.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",

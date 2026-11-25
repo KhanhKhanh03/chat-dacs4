@@ -1,14 +1,10 @@
-import { useState, useMemo, useCallback, useEffect } from 'react';
-import { Search, Users, Shield, Loader2, User, X } from 'lucide-react';
-import { Empty, message, Modal, Avatar, List } from 'antd';
+import { useState, useMemo, useCallback } from 'react';
+import { Search, Users, Shield, Loader2, User } from 'lucide-react';
+import { Empty, message, Modal, Avatar } from 'antd';
 import { useChat } from '../../contexts/ChatContext';
 import { useSocket } from '../../contexts/SocketContext';
 import { useAuth } from '../../contexts/AuthContext';
-import chatApi from '../../api/chatApi';
 
-/**
- * ChatSidebar — Cột trái danh sách conversation
- */
 export default function ChatSidebar({
   activeConversation,
   onSelectConversation,
@@ -19,29 +15,24 @@ export default function ChatSidebar({
     conversations,
     unreadCounts,
     loadingConversations,
-    openConversation
+    admins,          
+    openDirectChat,  
   } = useChat();
 
   const [searchText, setSearchText] = useState('');
   const [filterType, setFilterType] = useState('all'); // all | unread | online
-
-  // State cho Modal chọn Admin
-  const [isAdminModalOpen, setIsAdminModalOpen] = useState(false);
-  const [admins, setAdmins] = useState([]);
-  const [loadingAdmins, setLoadingAdmins] = useState(false);
+  const [isAdminModalOpen, setIsAdminModalOpen] = useState(false); 
 
   // ==================== HELPERS ====================
-  const getImageUrl = (url) => {
-    if (!url || url === 'none') return null;
-    return url.startsWith('data:') || url.startsWith('http') ? url : `http://localhost:5000${url}`;
-  };
-
   const getChatPartner = useCallback(
     (conv) => {
       if (!conv) return null;
+      
+      // 1. Nếu là Group hoặc Phòng ban
       if (conv.type === 'group' || conv.type === 'company') {
         return {
           name: conv.name || 'Group',
+          fullName: conv.name || 'Group',
           avatar: conv.avatar && conv.avatar !== 'none' ? conv.avatar : null,
           isGroup: true,
           isDepartment: conv.type === 'company',
@@ -50,7 +41,22 @@ export default function ChatSidebar({
           role: null,
         };
       }
-      // private: tìm member khác mình
+
+      // 2. Nếu là Chat 1-1
+      // ⭐ ƯU TIÊN LẤY TỪ BACKEND (otherUser) VÌ ĐÃ CÓ SẴN ROLE
+      if (conv.otherUser) {
+        return {
+          _id: conv.otherUser._id,
+          fullName: conv.otherUser.fullName || 'Người dùng',
+          avatar: conv.otherUser.avatar && conv.otherUser.avatar !== 'none' ? conv.otherUser.avatar : null,
+          role: conv.otherUser.role,
+          department: conv.otherUser.department,
+          isGroup: false,
+          isOnline: isUserOnline(conv.otherUser._id),
+        };
+      }
+
+      // 3. Fallback: Nếu Backend chưa kịp trả về otherUser, ta tự tìm trong members
       const members = conv.members || [];
       const partnerMember = members.find((m) => {
         const id = m.user?._id || m.user || m._id;
@@ -73,51 +79,17 @@ export default function ChatSidebar({
     [currentUser, isUserOnline]
   );
 
-  // Format thời gian hiển thị ở list chat
-  const formatTime = (dateStr) => {
-    if (!dateStr) return '';
-    const date = new Date(dateStr);
-    const now = new Date();
-    
-    // Nếu là hôm nay -> Hiện Giờ:Phút
-    if (date.toDateString() === now.toDateString()) {
-      return date.toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' });
-    }
-    
-    // Nếu là hôm qua -> Hiện "Hôm qua"
-    const yesterday = new Date(now);
-    yesterday.setDate(now.getDate() - 1);
-    if (date.toDateString() === yesterday.toDateString()) {
-      return 'Hôm qua';
-    }
-    
-    // Cũ hơn -> Hiện Ngày/Tháng
-    return date.toLocaleDateString('vi-VN', { day: '2-digit', month: '2-digit' });
-  };
-
-  // ==================== ADMIN MODAL ====================
-  const handleOpenAdminModal = async () => {
-  setIsAdminModalOpen(true);
-  setLoadingAdmins(true);
-  try {
-    const res = await chatApi.getAdmins();
-    setAdmins(res.data || []); // Phải set đúng res.data
-  } catch (err) {
-    console.error(err);
-    message.error('Không thể tải danh sách Admin');
-  } finally {
-    setLoadingAdmins(false);
-  }
-};
-
+  // ==================== HANDLERS ====================
   const handleSelectAdmin = async (adminId) => {
+    setIsAdminModalOpen(false); 
     try {
-      // Gọi API tạo hoặc lấy conversation 1-1
-      const res = await chatApi.getOrCreateDirect(adminId);
-      openConversation(res.data); // Mở chat
-      setIsAdminModalOpen(false);
+      const conv = await openDirectChat(adminId);
+      if (conv && onSelectConversation) {
+        onSelectConversation(conv);
+      }
     } catch (err) {
-      message.error('Lỗi khi mở chat với Admin');
+      console.error(err);
+      message.error('Không thể kết nối với Admin!');
     }
   };
 
@@ -125,7 +97,7 @@ export default function ChatSidebar({
   const filteredConversations = useMemo(() => {
     let list = [...conversations];
 
-    // ----- Filter -----
+    // 1. Filter theo tab
     if (filterType === 'unread') {
       list = list.filter((c) => (unreadCounts[c._id] || c.unreadCount || 0) > 0);
     }
@@ -137,7 +109,7 @@ export default function ChatSidebar({
       });
     }
 
-    // ----- Search -----
+    // 2. Search
     if (searchText.trim()) {
       const q = searchText.toLowerCase();
       list = list.filter((c) => {
@@ -146,36 +118,57 @@ export default function ChatSidebar({
       });
     }
 
-    // ----- Phân loại để sort -----
-    const isAdminConv = (c) => {
-      if (c.type !== 'private') return false;
-      const p = getChatPartner(c);
-      return p?.role === 'admin';
-    };
-
+    // 3. Phân loại và Sắp xếp
+    
+    // Nhóm 1: Phòng ban
     const departmentConvs = list.filter((c) => c.type === 'company');
-    const adminConvs = list.filter(isAdminConv);
-    const directChatted = list.filter((c) => c.type === 'private' && !isAdminConv(c) && (c.lastMessage || c.lastMessageAt));
-    const directDefault = list.filter((c) => c.type === 'private' && !isAdminConv(c) && !c.lastMessage && !c.lastMessageAt);
-    const groupConvs = list.filter((c) => c.type === 'group');
-
-    directChatted.sort((a, b) => new Date(b.lastMessageAt || 0) - new Date(a.lastMessageAt || 0));
-
-    directDefault.sort((a, b) => {
+    
+    // Nhóm 2: Manager chưa chat
+    const managerConvs = list.filter((c) => {
+      if (c.type !== 'private' || c.lastMessage) return false;
+      const p = getChatPartner(c);
+      return p?.role === 'manager';
+    }).sort((a, b) => {
       const pa = getChatPartner(a);
       const pb = getChatPartner(b);
-      const roleOrder = (r) => (r === 'manager' ? 0 : 1);
-      const ra = roleOrder(pa?.role);
-      const rb = roleOrder(pb?.role);
-      if (ra !== rb) return ra - rb;
       return (pa?.fullName || '').localeCompare(pb?.fullName || '');
     });
 
-    groupConvs.sort((a, b) => new Date(b.lastMessageAt || 0) - new Date(a.lastMessageAt || 0));
+    // Nhóm 3: Các chat đã có tin nhắn (Bao gồm cả Manager nếu đã chat)
+    const chattedConvs = list.filter((c) => {
+      if (!c.lastMessage) return false;
+      return true;
+    }).sort((a, b) => new Date(b.lastMessageAt || 0) - new Date(a.lastMessageAt || 0));
 
-    // Trả về thứ tự chuẩn
-    return [...departmentConvs, ...directChatted, ...directDefault, ...groupConvs, ...adminConvs];
+    // Nhóm 4: Group chưa chat
+    const groupDefault = list.filter((c) => c.type === 'group' && !c.lastMessage);
+
+    // Nhóm 5: User mặc định (Employee/Admin) chưa chat
+    const defaultConvs = list.filter((c) => {
+      if (c.lastMessage) return false;
+      if (c.type === 'group' || c.type === 'company') return false;
+      const p = getChatPartner(c);
+      return p?.role !== 'manager'; // Loại Manager ra vì đã nằm ở nhóm 2
+    }).sort((a, b) => {
+      const pa = getChatPartner(a);
+      const pb = getChatPartner(b);
+      return (pa?.fullName || '').localeCompare(pb?.fullName || '');
+    });
+
+    // Ghép lại theo đúng thứ tự
+    return [
+      ...departmentConvs,
+      ...managerConvs,
+      ...chattedConvs,
+      ...groupDefault,
+      ...defaultConvs,
+    ];
   }, [conversations, filterType, unreadCounts, searchText, getChatPartner]);
+
+  const getImageUrl = (url) => {
+    if (!url || url === 'none') return null;
+    return url.startsWith('data:') || url.startsWith('http') ? url : `http://localhost:5000${url}`;
+  };
 
   // ==================== RENDER ITEM ====================
   const renderItem = (conv) => {
@@ -185,25 +178,36 @@ export default function ChatSidebar({
     const lastMsg = conv.lastMessage;
 
     const lastMsgText =
-      lastMsg?.type === 'file' ? `📎 ${lastMsg.fileName || 'File'}`
-      : lastMsg?.type === 'image' ? '🖼️ Hình ảnh'
-      : lastMsg?.type === 'link' ? `🔗 ${lastMsg.content}`
-      : lastMsg?.content || 'Chưa có tin nhắn';
+      lastMsg?.type === 'file'
+        ? `📎 ${lastMsg.fileName || 'File'}`
+        : lastMsg?.type === 'image'
+        ? '🖼️ Hình ảnh'
+        : lastMsg?.type === 'link'
+        ? `🔗 ${lastMsg.content}`
+        : lastMsg?.content || 'Chưa có tin nhắn';
 
-    const lastTime = formatTime(conv.lastMessageAt);
+    const lastTime = conv.lastMessageAt
+      ? new Date(conv.lastMessageAt).toLocaleTimeString('vi-VN', {
+          hour: '2-digit',
+          minute: '2-digit',
+        })
+      : '';
+
     const isAdmin = conv.type === 'private' && partner?.role === 'admin';
+    const isManager = conv.type === 'private' && partner?.role === 'manager';
 
     return (
       <div
         key={conv._id}
         onClick={() => onSelectConversation?.(conv)}
         className={`flex items-center gap-3 p-3 cursor-pointer transition-colors border-l-4 ${
-          isActive ? 'bg-brand-gray border-black' : 'hover:bg-brand-gray border-transparent'
+          isActive
+            ? 'bg-brand-gray border-black'
+            : 'hover:bg-brand-gray border-transparent'
         }`}
       >
-        {/* Avatar + chấm online */}
+        {/* Avatar */}
         <div className="relative flex-shrink-0">
-          {/* SỬA LỖI AVATAR VỠ TẠI ĐÂY */}
           {partner?.avatar ? (
             <img
               src={getImageUrl(partner.avatar)}
@@ -213,17 +217,14 @@ export default function ChatSidebar({
           ) : (
             <div className="w-12 h-12 rounded-full bg-brand-mint text-black flex items-center justify-center font-bold text-lg border-2 border-black">
               {partner?.isGroup ? (
-                // Nếu là nhóm, hiển thị chữ cái đầu của tên nhóm
-                (partner?.name?.charAt(0) || <Users className="w-6 h-6" />)
-              ) : partner?.name || partner?.fullName ? (
+                <Users className="w-6 h-6" />
+              ) : (partner?.name || partner?.fullName) ? (
                 (partner.name || partner.fullName).charAt(0).toUpperCase()
               ) : (
                 <User className="w-5 h-5" />
               )}
             </div>
           )}
-
-          {/* Chấm xanh online */}
           {!partner?.isGroup && partner?._id && (
             <span
               className={`absolute bottom-0 right-0 w-3.5 h-3.5 rounded-full border-2 border-white ${
@@ -231,19 +232,23 @@ export default function ChatSidebar({
               }`}
             />
           )}
-
-          {/* Icon Admin */}
+          {/* Icon Admin / Manager */}
           {isAdmin && (
             <span className="absolute -top-1 -left-1 bg-black text-brand-mint rounded-full p-0.5">
               <Shield className="w-3 h-3" />
             </span>
           )}
+          {isManager && (
+            <span className="absolute -top-1 -left-1 bg-blue-500 text-white rounded-full p-0.5">
+              <Users className="w-3 h-3" />
+            </span>
+          )}
         </div>
 
-        {/* Nội dung */}
+        {/* Content */}
         <div className="flex-1 min-w-0">
           <div className="flex justify-between items-center mb-1">
-            <span className="font-bold text-sm text-black truncate leading-relaxed">
+            <span className="font-bold text-sm text-black truncate">
               {partner?.name || partner?.fullName || 'Người dùng'}
               {partner?.isGroup && (
                 <span className="ml-1 text-[9px] text-gray-500 font-normal">
@@ -260,7 +265,7 @@ export default function ChatSidebar({
           </p>
         </div>
 
-        {/* Badge unread */}
+        {/* Unread badge */}
         {unread > 0 && (
           <div className="flex-shrink-0 w-5 h-5 rounded-full bg-black text-brand-mint text-[10px] flex items-center justify-center font-bold">
             {unread > 99 ? '99+' : unread}
@@ -272,7 +277,7 @@ export default function ChatSidebar({
 
   // ==================== RENDER ====================
   return (
-    <div className="w-80 border-r border-gray-200 flex flex-col flex-shrink-0 bg-white h-full">
+    <div className="w-80 border-r border-gray-200 flex flex-col flex-shrink-0 bg-white h-full relative">
       {/* Search + Filter */}
       <div className="p-3 border-b border-gray-100">
         <div className="relative mb-3">
@@ -288,8 +293,8 @@ export default function ChatSidebar({
 
         <div className="flex gap-2 text-xs font-bold">
           {[
-            { key: 'all', label: 'Tất cả' },
-            { key: 'unread', label: 'Chưa đọc' },
+            { key: 'all', label: 'All' },
+            { key: 'unread', label: 'Unread' },
             { key: 'online', label: 'Online' },
           ].map((f) => (
             <button
@@ -307,24 +312,28 @@ export default function ChatSidebar({
         </div>
       </div>
 
-      {/* Danh sách */}
+      {/* List */}
       <div className="flex-1 overflow-y-auto custom-scrollbar">
         {loadingConversations ? (
           <div className="flex justify-center py-8">
             <Loader2 className="w-6 h-6 animate-spin text-gray-400" />
           </div>
         ) : filteredConversations.length === 0 ? (
-          <Empty description={<span className="text-sm text-gray-400">Không có cuộc trò chuyện</span>} className="mt-8" image={Empty.PRESENTED_IMAGE_SIMPLE} />
+          <Empty
+            description={<span className="text-sm text-gray-400">Không có cuộc trò chuyện</span>}
+            className="mt-8"
+            image={Empty.PRESENTED_IMAGE_SIMPLE}
+          />
         ) : (
           filteredConversations.map(renderItem)
         )}
       </div>
 
-      {/* Nút Chat với Admin (Cố định dưới cùng) */}
+      {/* Nút Chat với Admin */}
       <div className="p-4 border-t border-gray-100 bg-white">
         <button
-          onClick={handleOpenAdminModal}
-          className="w-full flex items-center justify-center gap-2 text-sm text-brand-mint bg-black hover:bg-gray-800 py-2.5 rounded-xl font-bold transition shadow-md"
+          onClick={() => setIsAdminModalOpen(true)}
+          className="w-full flex items-center justify-center gap-2 text-sm text-brand-mint bg-black hover:bg-gray-800 py-3 rounded-xl font-bold transition shadow-md"
         >
           <Shield className="w-4 h-4" /> Chat với Admin
         </button>
@@ -332,43 +341,38 @@ export default function ChatSidebar({
 
       {/* Modal chọn Admin */}
       <Modal
-        title={<span className="font-bold text-gray-800">Chọn Admin để trao đổi</span>}
+        title={<div className="text-lg font-bold">Chọn Admin để liên hệ</div>}
         open={isAdminModalOpen}
         onCancel={() => setIsAdminModalOpen(false)}
         footer={null}
-        width={400}
+        destroyOnHidden // Đã sửa từ destroyOnClose thành destroyOnHidden để hết cảnh báo
         centered
       >
-        {loadingAdmins ? (
-          <div className="flex justify-center py-6"><Loader2 className="w-6 h-6 animate-spin text-gray-400" /></div>
-        ) : admins.length === 0 ? (
-          <Empty description="Không có Admin nào khác" />
-        ) : (
-          <List
-            dataSource={admins}
-            renderItem={(admin) => (
-              <List.Item 
-                className="cursor-pointer hover:bg-gray-50 rounded-lg p-2 transition border-b-0"
+        <div className="mt-4 flex flex-col gap-2 max-h-80 overflow-y-auto custom-scrollbar">
+          {admins.length === 0 ? (
+            <p className="text-gray-500 text-center py-4">Đang tải danh sách Admin...</p>
+          ) : (
+            admins.map((admin) => (
+              <div
+                key={admin._id}
                 onClick={() => handleSelectAdmin(admin._id)}
+                className="flex items-center gap-3 p-3 rounded-xl cursor-pointer hover:bg-gray-100 border border-transparent hover:border-gray-200 transition-colors"
               >
-                <List.Item.Meta
-                  avatar={
-                    <div className="relative">
-                      <Avatar src={getImageUrl(admin.avatar)} size={40} className="bg-[#285C43] border border-gray-200">
-                        {admin.fullName?.charAt(0)}
-                      </Avatar>
-                      {isUserOnline(admin._id) && (
-                        <span className="absolute bottom-0 right-0 w-2.5 h-2.5 bg-green-500 border-2 border-white rounded-full"></span>
-                      )}
-                    </div>
-                  }
-                  title={<span className="font-bold text-gray-800">{admin.fullName}</span>}
-                  description={<span className="text-xs text-gray-500">{isUserOnline(admin._id) ? 'Đang online' : 'Offline'}</span>}
-                />
-              </List.Item>
-            )}
-          />
-        )}
+                <Avatar 
+                  src={getImageUrl(admin.avatar)} 
+                  size={40}
+                  className="border border-gray-200"
+                >
+                  {admin.fullName?.charAt(0).toUpperCase()}
+                </Avatar>
+                <div className="flex-1">
+                  <p className="font-bold text-sm text-black">{admin.fullName}</p>
+                  <p className="text-xs text-gray-500">Quản trị viên</p>
+                </div>
+              </div>
+            ))
+          )}
+        </div>
       </Modal>
     </div>
   );
