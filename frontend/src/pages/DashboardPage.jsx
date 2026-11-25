@@ -1,49 +1,125 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useState, useEffect } from 'react';
 import bgOffice from '../assets/office.jpg';
 import { useNavigate } from 'react-router-dom';
 import {
-  Search, ChevronRight, CheckSquare, CalendarDays, Megaphone,
-  Plus, ArrowUpRight, Clock3, MapPin, CheckCircle2, Video, MessageCircle
+  Search, ChevronRight, CalendarDays, Megaphone,
+  Plus, ArrowUpRight, Clock3, MapPin, Video, MessageCircle,
+  FolderOpen, CheckSquare, Bell
 } from 'lucide-react';
-
-const tasks = [
-  { id: 1, title: 'Complete Q4 product presentation', project: 'Product Launch', due: 'Today, 4:00 PM', priority: 'High', progress: 75, color: '#8BCB68' },
-  { id: 2, title: 'Review communication strategy', project: 'Marketing Team', due: 'Tomorrow, 11:00 AM', priority: 'Medium', progress: 45, color: '#E8B65B' },
-  { id: 3, title: 'Update project documentation', project: 'Internal System', due: 'Nov 12, 2026', priority: 'Low', progress: 90, color: '#83A9D8' },
-];
-
-const events = [
-  { id: 1, day: '09', month: 'NOV', title: 'Weekly Team Sync', time: '09:30 AM – 10:00 AM', location: 'Meeting Room A', type: 'Meeting' },
-  { id: 2, day: '09', month: 'NOV', title: 'Product Sprint Review', time: '02:00 PM – 03:00 PM', location: 'Google Meet', type: 'Online' },
-  { id: 3, day: '11', month: 'NOV', title: 'Design Collaboration', time: '10:00 AM – 11:00 AM', location: 'Creative Hub', type: 'Meeting' },
-];
-
-const conversations = [
-  { id: 1, name: 'Minh Anh', message: 'I have shared the latest design files.', time: '10:42 AM', unread: 2, initials: 'MA', color: 'bg-violet-100 text-violet-700' },
-  { id: 2, name: 'Development Team', message: 'Quang: The new build is ready for testing.', time: '09:18 AM', unread: 1, initials: 'DT', color: 'bg-emerald-100 text-emerald-700' },
-  { id: 3, name: 'Hoàng Nam', message: 'Thanks! Let’s discuss this in the meeting.', time: 'Yesterday', unread: 0, initials: 'HN', color: 'bg-amber-100 text-amber-700' },
-];
+import dayjs from 'dayjs';
+import { useAuth } from '../contexts/AuthContext';
+import { useChat } from '../contexts/ChatContext';
+import { eventApi } from '../api/eventApi';
+import { announcementApi } from '../api/announcementApi';
 
 export default function DashboardPage() {
   const navigate = useNavigate();
+  const { user } = useAuth();
+  const { conversations, totalUnread } = useChat();
+  
   const [search, setSearch] = useState('');
+  const [events, setEvents] = useState([]);
+  const [announcements, setAnnouncements] = useState([]);
+  const [loading, setLoading] = useState(true);
 
-  const filteredTasks = useMemo(
-    () => tasks.filter((t) => `${t.title} ${t.project}`.toLowerCase().includes(search.toLowerCase())),
-    [search]
-  );
+  // ================= FETCH DATA =================
+  useEffect(() => {
+    const fetchData = async () => {
+      try {
+        // 1. Fetch Events (tháng hiện tại)
+        const currentMonth = dayjs().month() + 1;
+        const currentYear = dayjs().year();
+        const eventRes = await eventApi.getAll(currentMonth, currentYear);
+        setEvents(eventRes.data.events || []);
+
+        // 2. Fetch Announcements
+        const annRes = await announcementApi.getAll();
+        setAnnouncements(annRes.data || []);
+      } catch (error) {
+        console.error('Failed to fetch dashboard data:', error);
+      } finally {
+        setLoading(false);
+      }
+    };
+
+    if (user) {
+      fetchData();
+    }
+  }, [user]);
+
+  // ================= FORMAT DATA CHO UI =================
   
+  // 1. Format Events (Lấy 3 event gần nhất)
+  const formattedEvents = useMemo(() => {
+    return events.slice(0, 3).map(e => {
+      const d = dayjs(e.start);
+      const end = e.end ? dayjs(e.end) : null;
+      let timeText = d.format('h:mm A');
+      if (end) timeText += ` – ${end.format('h:mm A')}`;
+
+      return {
+        id: e._id,
+        day: d.format('DD'),
+        month: d.format('MMM').toUpperCase(),
+        title: e.title,
+        time: timeText,
+        location: e.location || (e.onlineLink ? 'Online' : 'Not specified'),
+        type: e.onlineLink ? 'Online' : 'Meeting'
+      };
+    });
+  }, [events]);
+
+  // 2. Format Conversations (Lấy 3 chat gần nhất)
+  const formattedConversations = useMemo(() => {
+    const colors = [
+      'bg-violet-100 text-violet-700',
+      'bg-emerald-100 text-emerald-700',
+      'bg-amber-100 text-amber-700',
+      'bg-blue-100 text-blue-700',
+      'bg-rose-100 text-rose-700'
+    ];
+    
+    return conversations.slice(0, 3).map((c, i) => {
+      const name = c.type === 'group' ? c.name : (c.otherUser?.fullName || 'User');
+      const initials = name.split(' ').map(n => n[0]).join('').substring(0, 2).toUpperCase();
+      const lastMsgTime = c.lastMessage?.createdAt ? dayjs(c.lastMessage.createdAt).format('h:mm A') : '';
+      let msgContent = c.lastMessage?.content || 'No messages yet';
+      if (c.lastMessage?.type === 'file') msgContent = '[File]';
+      
+      return {
+        id: c._id,
+        name,
+        message: msgContent,
+        time: lastMsgTime,
+        unread: c.unreadCount || 0,
+        initials,
+        color: colors[i % colors.length]
+      };
+    });
+  }, [conversations]);
+
+  // 3. Thông báo mới nhất
+  const latestAnnouncement = announcements.length > 0 ? announcements[0] : null;
+
+  // Lọc theo thanh search (nếu có)
   const filteredMessages = useMemo(
-    () => conversations.filter((m) => `${m.name} ${m.message}`.toLowerCase().includes(search.toLowerCase())),
-    [search]
+    () => formattedConversations.filter((m) => `${m.name} ${m.message}`.toLowerCase().includes(search.toLowerCase())),
+    [formattedConversations, search]
   );
-  
-  const unreadMessages = conversations.reduce((sum, item) => sum + item.unread, 0);
+
+  // ================= THỐNG KÊ =================
+  const stats = {
+    totalAnnouncements: announcements.length,
+    unreadAnnouncements: announcements.filter(a => !a.readBy?.includes(user?._id)).length,
+    upcomingMeetings: events.length,
+    unreadMessages: totalUnread
+  };
+
+  const todayFormatted = dayjs().format('dddd, MMMM DD, YYYY').toUpperCase();
 
   const goTo = (path) => navigate(path);
 
   return (
-    // Sử dụng w-full và padding để vừa vặn với MainLayout
     <div className="w-full bg-[#F3F4F6] font-sans text-[#172019] min-h-full">
       <main className="mx-auto max-w-[1600px] px-4 py-6 sm:px-7 sm:py-8 xl:px-10">
         
@@ -54,27 +130,27 @@ export default function DashboardPage() {
           <div className="relative z-10 flex flex-col justify-between gap-5 sm:flex-row sm:items-center">
             <div>
               <div className="mb-3 inline-flex items-center gap-2 rounded-full border border-[#a3f36b]/20 bg-[#a3f36b]/10 px-3 py-1.5 text-[10px] font-semibold tracking-wide text-[#b9ee9b]">
-                <span className="h-1.5 w-1.5 rounded-full bg-[#a3f36b]" /> MONDAY, NOVEMBER 09, 2026
+                <span className="h-1.5 w-1.5 rounded-full bg-[#a3f36b]" /> {todayFormatted}
               </div>
               <h2 className="text-[25px] font-bold tracking-tight sm:text-[30px]">
-                Good morning, Hương Quỳnh <span>👋</span>
+                Good morning, {user?.fullName || 'User'} <span>👋</span>
               </h2>
               <p className="mt-2 max-w-xl text-xs leading-6 text-white/55 sm:text-sm">
                 Here’s what’s happening across your workspace today. Let’s make it a productive one.
               </p>
             </div>
-            <button onClick={() => goTo('/tasks')} className="inline-flex h-11 shrink-0 items-center justify-center gap-2 self-start rounded-xl bg-[#a3e477] px-5 text-xs font-bold text-[#182414] transition hover:-translate-y-0.5 hover:bg-[#91d765] sm:self-center">
-              View my tasks <ArrowUpRight size={16} />
+            <button onClick={() => goTo('/chat')} className="inline-flex h-11 shrink-0 items-center justify-center gap-2 self-start rounded-xl bg-[#a3e477] px-5 text-xs font-bold text-[#182414] transition hover:-translate-y-0.5 hover:bg-[#91d765] sm:self-center">
+              Open Messages <ArrowUpRight size={16} />
             </button>
           </div>
         </section>
 
         {/* SUMMARY */}
         <section className="mb-6 grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
-          <SummaryCard label="Tasks in progress" value="08" detail="3 tasks due this week" icon={CheckSquare} accent="green" onClick={() => goTo('/tasks')} />
-          <SummaryCard label="Due soon" value="03" detail="1 task due today" icon={Clock3} accent="orange" onClick={() => goTo('/tasks')} />
-          <SummaryCard label="Upcoming meetings" value="04" detail="Next meeting at 09:30 AM" icon={CalendarDays} accent="blue" onClick={() => goTo('/calendar')} />
-          <SummaryCard label="Unread messages" value={String(unreadMessages).padStart(2, '0')} detail="Across your conversations" icon={MessageCircle} accent="purple" onClick={() => goTo('/chat')} />
+          <SummaryCard label="Total Announcements" value={String(stats.totalAnnouncements).padStart(2, '0')} detail="Across the company" icon={Megaphone} accent="green" onClick={() => goTo('/announcements')} />
+          <SummaryCard label="Unread Announcements" value={String(stats.unreadAnnouncements).padStart(2, '0')} detail="Needs your attention" icon={Bell} accent="orange" onClick={() => goTo('/announcements')} />
+          <SummaryCard label="Upcoming meetings" value={String(stats.upcomingMeetings).padStart(2, '0')} detail="Events this month" icon={CalendarDays} accent="blue" onClick={() => goTo('/calendar')} />
+          <SummaryCard label="Unread messages" value={String(stats.unreadMessages).padStart(2, '0')} detail="Across conversations" icon={MessageCircle} accent="purple" onClick={() => goTo('/chat')} />
         </section>
 
         {/* CONTENT GRID */}
@@ -84,50 +160,49 @@ export default function DashboardPage() {
             {/* ANNOUNCEMENT */}
             <div className="rounded-[20px] border border-[#e9ede8] bg-white p-5 shadow-[0_3px_15px_rgba(20,35,25,0.025)] sm:p-6">
               <SectionHeading eyebrow="STAY INFORMED" title="Latest announcement" action="View all" onAction={() => goTo('/announcements')} />
-              <button onClick={() => goTo('/announcements')} className="mt-5 flex w-full flex-col gap-4 rounded-2xl border border-[#e8f0e3] bg-[#f8fbf6] p-4 text-left transition hover:border-[#c8dfb9] hover:bg-[#f4f9f0] sm:flex-row sm:items-center sm:p-5">
-                <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-[#e7f4df] text-[#659448]">
-                  <Megaphone size={22} />
-                </div>
-                <div className="min-w-0 flex-1">
-                  <div className="mb-1.5 flex flex-wrap items-center gap-2">
-                    <span className="rounded-full bg-[#e5f3dc] px-2 py-1 text-[9px] font-bold uppercase tracking-wide text-[#557d3e]">Company update</span>
-                    <span className="text-[10px] text-gray-400">Nov 08, 2026</span>
+              {latestAnnouncement ? (
+                <button onClick={() => goTo('/announcements')} className="mt-5 flex w-full flex-col gap-4 rounded-2xl border border-[#e8f0e3] bg-[#f8fbf6] p-4 text-left transition hover:border-[#c8dfb9] hover:bg-[#f4f9f0] sm:flex-row sm:items-center sm:p-5">
+                  <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-[#e7f4df] text-[#659448]">
+                    <Megaphone size={22} />
                   </div>
-                  <h3 className="text-sm font-bold text-[#26332a] sm:text-[15px]">Important: Updated internal communication guidelines</h3>
-                  <p className="mt-1.5 text-xs leading-5 text-gray-500">Please review the latest company guidelines for internal communication and information security. The updated policy takes effect this week.</p>
+                  <div className="min-w-0 flex-1">
+                    <div className="mb-1.5 flex flex-wrap items-center gap-2">
+                      <span className="rounded-full bg-[#e5f3dc] px-2 py-1 text-[9px] font-bold uppercase tracking-wide text-[#557d3e]">{latestAnnouncement.type || 'Company update'}</span>
+                      <span className="text-[10px] text-gray-400">{dayjs(latestAnnouncement.createdAt).format('MMM DD, YYYY')}</span>
+                    </div>
+                    <h3 className="text-sm font-bold text-[#26332a] sm:text-[15px]">{latestAnnouncement.title}</h3>
+                    <p className="mt-1.5 text-xs leading-5 text-gray-500 line-clamp-2">{latestAnnouncement.summary}</p>
+                  </div>
+                  <ChevronRight size={19} className="hidden shrink-0 text-gray-400 sm:block" />
+                </button>
+              ) : (
+                <div className="mt-5 rounded-2xl border border-dashed border-gray-200 p-6 text-center text-sm text-gray-400">
+                  No recent announcements.
                 </div>
-                <ChevronRight size={19} className="hidden shrink-0 text-gray-400 sm:block" />
-              </button>
+              )}
             </div>
 
-            {/* TASKS */}
+            {/* QUICK ACTIONS (Thay thế cho phần Tasks) */}
             <div className="rounded-[20px] border border-[#e9ede8] bg-white p-5 shadow-[0_3px_15px_rgba(20,35,25,0.025)] sm:p-6">
-              <SectionHeading eyebrow="YOUR WORKLOAD" title="My tasks" action="View all tasks" onAction={() => goTo('/tasks')} />
-              <div className="mt-4 divide-y divide-[#f0f2ef]">
-                {filteredTasks.map((task) => (
-                  <button key={task.id} onClick={() => goTo('/tasks')} className="flex w-full flex-col gap-3 py-4 text-left transition hover:bg-[#fbfcfa] sm:flex-row sm:items-center sm:gap-4">
-                    <div className="flex min-w-0 flex-1 items-start gap-3">
-                      <span className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-[#f3f7f0] text-[#719c56]"><CheckCircle2 size={16} /></span>
-                      <span className="min-w-0 flex-1">
-                        <span className="block truncate text-xs font-bold text-[#303b33]">{task.title}</span>
-                        <span className="mt-1 block text-[10px] text-gray-400">{task.project}</span>
-                      </span>
-                    </div>
-                    <div className="flex items-center gap-3 pl-11 sm:w-[190px] sm:pl-0">
-                      <span className="min-w-0 flex-1">
-                        <span className="mb-1 flex items-center justify-between text-[9px] text-gray-400"><span>Progress</span><span>{task.progress}%</span></span>
-                        <span className="block h-1.5 overflow-hidden rounded-full bg-gray-100">
-                          <span className="block h-full rounded-full" style={{ width: `${task.progress}%`, backgroundColor: task.color }} />
-                        </span>
-                      </span>
-                      <span className={`shrink-0 rounded-full px-2 py-1 text-[9px] font-bold ${task.priority === 'High' ? 'bg-red-50 text-red-600' : task.priority === 'Medium' ? 'bg-amber-50 text-amber-700' : 'bg-blue-50 text-blue-600'}`}>{task.priority}</span>
-                    </div>
-                    <span className="pl-11 text-[10px] font-medium text-gray-400 sm:w-[125px] sm:pl-0 sm:text-right">{task.due}</span>
-                  </button>
-                ))}
-                {filteredTasks.length === 0 && <p className="py-8 text-center text-xs text-gray-400">No tasks match your search.</p>}
+              <SectionHeading eyebrow="SHORTCUTS" title="Quick actions" action="Workspace" onAction={() => {}} />
+              <div className="mt-5 grid grid-cols-2 gap-4">
+                <button onClick={() => goTo('/chat')} className="flex flex-col items-center justify-center gap-3 rounded-2xl border border-gray-100 bg-[#f8faf7] p-6 transition hover:border-[#c8dfb9] hover:bg-[#f0f7eb] group">
+                  <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-white text-[#4a7a32] shadow-sm group-hover:scale-110 transition-transform"><MessageCircle size={24}/></div>
+                  <span className="text-xs font-bold text-[#303b33]">Go to Chat</span>
+                </button>
+                <button onClick={() => goTo('/calendar')} className="flex flex-col items-center justify-center gap-3 rounded-2xl border border-gray-100 bg-[#f8faf7] p-6 transition hover:border-[#c8dfb9] hover:bg-[#f0f7eb] group">
+                  <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-white text-[#4a7a32] shadow-sm group-hover:scale-110 transition-transform"><CalendarDays size={24}/></div>
+                  <span className="text-xs font-bold text-[#303b33]">View Calendar</span>
+                </button>
+                <button onClick={() => goTo('/documents')} className="flex flex-col items-center justify-center gap-3 rounded-2xl border border-gray-100 bg-[#f8faf7] p-6 transition hover:border-[#c8dfb9] hover:bg-[#f0f7eb] group">
+                  <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-white text-[#4a7a32] shadow-sm group-hover:scale-110 transition-transform"><FolderOpen size={24}/></div>
+                  <span className="text-xs font-bold text-[#303b33]">Documents</span>
+                </button>
+                <button onClick={() => goTo('/announcements')} className="flex flex-col items-center justify-center gap-3 rounded-2xl border border-gray-100 bg-[#f8faf7] p-6 transition hover:border-[#c8dfb9] hover:bg-[#f0f7eb] group">
+                  <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-white text-[#4a7a32] shadow-sm group-hover:scale-110 transition-transform"><Megaphone size={24}/></div>
+                  <span className="text-xs font-bold text-[#303b33]">Announcements</span>
+                </button>
               </div>
-              <button onClick={() => goTo('/tasks')} className="mt-2 inline-flex items-center gap-1 text-[11px] font-bold text-[#668f4b] hover:text-[#3e672b]">Open task manager <ArrowUpRight size={13} /></button>
             </div>
           </div>
 
@@ -136,7 +211,7 @@ export default function DashboardPage() {
             <div className="rounded-[20px] border border-[#e9ede8] bg-white p-5 shadow-[0_3px_15px_rgba(20,35,25,0.025)] sm:p-6">
               <SectionHeading eyebrow="SAVE THE DATE" title="Upcoming events" action="Calendar" onAction={() => goTo('/calendar')} />
               <div className="mt-4 space-y-2">
-                {events.map((event) => (
+                {formattedEvents.map((event) => (
                   <button key={event.id} onClick={() => goTo('/calendar')} className="flex w-full items-center gap-3 rounded-xl p-2.5 text-left transition hover:bg-[#f8faf7]">
                     <div className="flex h-[54px] w-[50px] shrink-0 flex-col items-center justify-center rounded-xl bg-[#f0f7eb]">
                       <span className="text-[18px] font-extrabold leading-5 text-[#456d32]">{event.day}</span>
@@ -150,6 +225,7 @@ export default function DashboardPage() {
                     <ChevronRight size={15} className="shrink-0 text-gray-300" />
                   </button>
                 ))}
+                {formattedEvents.length === 0 && <p className="py-6 text-center text-xs text-gray-400">No events this month.</p>}
               </div>
               <button onClick={() => goTo('/calendar')} className="mt-3 flex w-full items-center justify-center gap-2 rounded-xl border border-[#e8eee4] py-2.5 text-[11px] font-bold text-[#668f4b] transition hover:bg-[#f7fbf4]"><Plus size={14} /> View full calendar</button>
             </div>
@@ -171,7 +247,7 @@ export default function DashboardPage() {
                     {item.unread > 0 && <span className="flex h-5 min-w-5 shrink-0 items-center justify-center rounded-full bg-[#91c96d] px-1.5 text-[9px] font-bold text-white">{item.unread}</span>}
                   </button>
                 ))}
-                {filteredMessages.length === 0 && <p className="py-6 text-center text-xs text-gray-400">No conversations match your search.</p>}
+                {filteredMessages.length === 0 && <p className="py-6 text-center text-xs text-gray-400">No recent messages.</p>}
               </div>
               <button onClick={() => goTo('/chat')} className="mt-2 inline-flex items-center gap-1 text-[11px] font-bold text-[#668f4b] hover:text-[#3e672b]">Go to messages <ArrowUpRight size={13} /></button>
             </div>
