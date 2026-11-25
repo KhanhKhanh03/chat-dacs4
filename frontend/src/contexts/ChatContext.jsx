@@ -12,6 +12,50 @@ import { useSocket } from './SocketContext';
 
 const ChatContext = createContext(null);
 
+// =========================================================
+// HÀM SẮP XẾP DANH SÁCH CHAT THEO YÊU CẦU MỚI
+// 1. Phòng ban (Department)
+// 2. Manager (chưa có tin nhắn)
+// 3. Các đoạn chat đã có tin nhắn (Sắp xếp theo thời gian mới nhất)
+// 4. Group chat (chưa có tin nhắn)
+// 5. User mặc định (chưa chat)
+// =========================================================
+const sortConversations = (list) => {
+  return [...list].sort((a, b) => {
+    // 1. Ưu tiên Phòng ban (type === 'company')
+    if (a.type === 'company' && b.type !== 'company') return -1;
+    if (a.type !== 'company' && b.type === 'company') return 1;
+
+    // 2. Ưu tiên Manager (chưa có tin nhắn)
+    const aIsManager = a.type === 'private' && a.otherUser?.role === 'manager' && !a.lastMessage;
+    const bIsManager = b.type === 'private' && b.otherUser?.role === 'manager' && !b.lastMessage;
+    if (aIsManager && !bIsManager) return -1;
+    if (!aIsManager && bIsManager) return 1;
+
+    // 3. Các đoạn chat ĐÃ CÓ tin nhắn (Sắp xếp theo thời gian giảm dần)
+    const aHasMsg = !!a.lastMessage;
+    const bHasMsg = !!b.lastMessage;
+    
+    if (aHasMsg && bHasMsg) {
+      const timeA = new Date(a.lastMessageAt || 0).getTime();
+      const timeB = new Date(b.lastMessageAt || 0).getTime();
+      return timeB - timeA; // Mới nhất lên đầu
+    }
+    // Nếu một bên có tin nhắn, một bên không -> Bên có tin nhắn lên trước
+    if (aHasMsg && !bHasMsg) return -1;
+    if (!aHasMsg && bHasMsg) return 1;
+
+    // 4. Group chat (chưa có tin nhắn)
+    if (a.type === 'group' && b.type !== 'group') return -1;
+    if (a.type !== 'group' && b.type === 'group') return 1;
+
+    // 5. User mặc định (Sắp xếp theo tên A-Z)
+    const nameA = a.displayName || a.otherUser?.fullName || a.name || '';
+    const nameB = b.displayName || b.otherUser?.fullName || b.name || '';
+    return nameA.localeCompare(nameB);
+  });
+};
+
 export const ChatProvider = ({ children }) => {
   const { user } = useAuth();
   const { socket, isConnected } = useSocket();
@@ -22,15 +66,28 @@ export const ChatProvider = ({ children }) => {
   const [unreadCounts, setUnreadCounts] = useState({});
   const [totalUnread, setTotalUnread] = useState(0);
   
+  const [admins, setAdmins] = useState([]); // Lưu danh sách Admin cho nút "Chat với Admin"
+  
   const [loadingConversations, setLoadingConversations] = useState(false);
   const [loadingMessages, setLoadingMessages] = useState(false);
   const [error, setError] = useState(null);
 
-  // Ref giữ activeConversation mới nhất
   const activeConvRef = useRef(null);
   useEffect(() => {
     activeConvRef.current = activeConversation;
   }, [activeConversation]);
+
+  // Lấy danh sách Admin khi user đăng nhập
+  useEffect(() => {
+    if (user) {
+      // Giả sử API getAdmins trả về danh sách user có role 'admin'
+      chatApi.getAdmins()
+        .then(res => setAdmins(res.data || []))
+        .catch(err => console.error('❌ Lỗi lấy danh sách admin:', err));
+    } else {
+      setAdmins([]);
+    }
+  }, [user]);
 
   // ==================== FETCH CONVERSATIONS ====================
   const fetchConversations = useCallback(async () => {
@@ -39,8 +96,10 @@ export const ChatProvider = ({ children }) => {
     setError(null);
     try {
       const res = await chatApi.getConversations();
-      const list = res.data.conversations || res.data || [];
-      setConversations(list);
+      const list = res.data?.conversations || res.data || [];
+      
+      // Sắp xếp lại danh sách ngay khi vừa fetch
+      setConversations(sortConversations(list));
 
       const counts = {};
       let total = 0;
@@ -77,7 +136,9 @@ export const ChatProvider = ({ children }) => {
   const openConversation = useCallback(
     async (conversation) => {
       if (!conversation) return;
-      const convId = conversation._id || conversation;
+      
+      const convId = typeof conversation === 'string' ? conversation : conversation._id;
+      if (!convId) return;
 
       setActiveConversation(conversation);
       activeConvRef.current = conversation;
@@ -90,7 +151,7 @@ export const ChatProvider = ({ children }) => {
         setLoadingMessages(true);
         try {
           const res = await chatApi.getMessages(convId, { limit: 30 });
-          const msgs = res.data.messages || res.data || [];
+          const msgs = res.data?.messages || res.data || [];
           setMessages((prev) => ({ ...prev, [convId]: msgs }));
         } catch (err) {
           console.error('❌ Lỗi fetch messages:', err);
@@ -103,6 +164,7 @@ export const ChatProvider = ({ children }) => {
       try {
         await chatApi.markAsRead(convId);
         
+        // Xóa unread count
         setUnreadCounts((prev) => {
           const next = { ...prev };
           const removed = next[convId] || 0;
@@ -111,6 +173,7 @@ export const ChatProvider = ({ children }) => {
           return next;
         });
 
+        // Cập nhật lastReadAt
         const now = new Date();
         setConversations((prev) =>
           prev.map((c) => {
@@ -125,12 +188,44 @@ export const ChatProvider = ({ children }) => {
             return c;
           })
         );
+
+        // Cập nhật activeConversation
+        setActiveConversation((prev) => {
+          if (!prev || prev._id !== convId) return prev;
+          const updatedMembers = prev.members?.map((m) => {
+            const id = m.user?._id || m.user || m._id;
+            if (id === user?._id) return { ...m, lastReadAt: now };
+            return m;
+          });
+          return { ...prev, members: updatedMembers || prev.members };
+        });
+
       } catch (err) {
         console.error('❌ Lỗi markAsRead:', err);
       }
     },
     [socket, isConnected, messages, user]
   );
+
+  // Hàm tiện ích: Mở chat 1-1 với 1 User (dùng khi click vào User hoặc chọn Admin)
+      const openDirectChat = useCallback(async (userId) => {
+    try {
+      const res = await chatApi.openDirectConversation(userId);
+      const conv = res.data;
+      
+      setConversations((prev) => {
+        const exists = prev.find(c => c._id === conv._id);
+        if (!exists) return sortConversations([conv, ...prev]);
+        return prev;
+      });
+
+      await openConversation(conv); // Hàm này sẽ set activeConversation
+      return conv; // ⭐ BẮT BUỘC PHẢI CÓ DÒNG NÀY
+    } catch (err) {
+      console.error('❌ Lỗi mở direct chat:', err);
+      setError(err.response?.data?.message || 'Không thể mở cuộc trò chuyện');
+    }
+  }, [openConversation]);
 
   const closeConversation = useCallback(() => {
     if (activeConvRef.current && socket && isConnected) {
@@ -142,33 +237,37 @@ export const ChatProvider = ({ children }) => {
 
   // ==================== HELPER: THÊM TIN NHẮN MỚI ====================
   const appendMessage = useCallback((conversationId, message, isActive) => {
-    // 1. Cập nhật danh sách tin nhắn
+    // 1. Thêm tin nhắn vào khung chat
     setMessages((prev) => {
       const list = prev[conversationId] || [];
       if (list.some((m) => m._id === message._id)) return prev;
       return { ...prev, [conversationId]: [...list, message] };
     });
 
-    // 2. Cập nhật Conversation (đưa lên đầu, đổi lastMessage)
+    // 2. Cập nhật danh sách chat và SẮP XẾP LẠI
     setConversations((prev) => {
       const idx = prev.findIndex((c) => c._id === conversationId);
+      
       if (idx === -1) {
         fetchConversations();
         return prev;
       }
+      
       const updated = {
         ...prev[idx],
         lastMessage: message,
-        lastMessageAt: message.createdAt,
+        lastMessageAt: message.createdAt || new Date().toISOString(),
         unreadCount: isActive ? 0 : (prev[idx].unreadCount || 0) + 1,
       };
-      const next = [...prev];
-      next.splice(idx, 1);
-      next.unshift(updated);
-      return next;
+      
+      const nextList = [...prev];
+      nextList[idx] = updated;
+      
+      // Gọi hàm sort để đẩy lên đúng vị trí
+      return sortConversations(nextList);
     });
 
-    // 3. Tăng số tin nhắn chưa đọc (Badge) nếu không phải conversation đang mở
+    // 3. Cập nhật Badge tổng
     if (!isActive) {
       setUnreadCounts((prev) => ({ ...prev, [conversationId]: (prev[conversationId] || 0) + 1 }));
       setTotalUnread((t) => t + 1);
@@ -179,10 +278,14 @@ export const ChatProvider = ({ children }) => {
   const sendMessage = useCallback(
     async (conversationId, content) => {
       if (!content?.trim()) return;
+      
+      const convId = typeof conversationId === 'string' ? conversationId : conversationId?._id;
+      if (!convId) return;
+
       try {
-        const res = await chatApi.sendMessage(conversationId, content.trim());
+        const res = await chatApi.sendMessage(convId, content.trim());
         const newMessage = res.data.message || res.data;
-        appendMessage(conversationId, newMessage, true);
+        appendMessage(convId, newMessage, true);
         return newMessage;
       } catch (err) {
         console.error('❌ Lỗi gửi tin nhắn:', err);
@@ -194,10 +297,13 @@ export const ChatProvider = ({ children }) => {
 
   const sendFile = useCallback(
     async (conversationId, file, onProgress) => {
+      const convId = typeof conversationId === 'string' ? conversationId : conversationId?._id;
+      if (!convId) return;
+
       try {
-        const res = await chatApi.sendFile(conversationId, file, onProgress);
+        const res = await chatApi.sendFile(convId, file, onProgress);
         const newMessage = res.data.message || res.data;
-        appendMessage(conversationId, newMessage, true);
+        appendMessage(convId, newMessage, true);
         return newMessage;
       } catch (err) {
         console.error('❌ Lỗi gửi file:', err);
@@ -218,6 +324,7 @@ export const ChatProvider = ({ children }) => {
       const currentActive = activeConvRef.current;
       const isActive = currentActive && currentActive._id === convId;
 
+      // Gọi hàm chung để xử lý đẩy lên đầu
       appendMessage(convId, message, isActive);
 
       if (isActive) {
@@ -225,29 +332,6 @@ export const ChatProvider = ({ children }) => {
       }
     };
 
-    // Lắng nghe khi đối phương ĐÃ NHẬN (Delivered)
-    const handleMessageDelivered = ({ conversationId, messageId, userId }) => {
-      setMessages((prev) => {
-        const list = prev[conversationId];
-        if (!list) return prev;
-        return {
-          ...prev,
-          [conversationId]: list.map((m) =>
-            m._id === messageId
-              ? {
-                  ...m,
-                  deliveredTo: [
-                    ...(m.deliveredTo || []),
-                    { user: userId, deliveredAt: new Date() },
-                  ],
-                }
-              : m
-          ),
-        };
-      });
-    };
-
-    // Lắng nghe khi đối phương ĐÃ XEM (Read)
     const handleMessageRead = ({ conversationId, userId, messageId }) => {
       setMessages((prev) => {
         const list = prev[conversationId];
@@ -255,15 +339,7 @@ export const ChatProvider = ({ children }) => {
         return {
           ...prev,
           [conversationId]: list.map((m) =>
-            m._id === messageId
-              ? {
-                  ...m,
-                  readBy: [
-                    ...(m.readBy || []),
-                    { user: userId, readAt: new Date() },
-                  ],
-                }
-              : m
+            m._id === messageId ? { ...m, readBy: [...(m.readBy || []), { user: userId, readAt: new Date() }] } : m
           ),
         };
       });
@@ -276,42 +352,50 @@ export const ChatProvider = ({ children }) => {
         return {
           ...prev,
           [conversationId]: list.map((m) =>
-            m._id === messageId
-              ? { ...m, deleted: true, content: 'Tin nhắn đã bị thu hồi', type: 'system' }
-              : m
+            m._id === messageId ? { ...m, deleted: true, content: 'Tin nhắn đã bị thu hồi', type: 'system' } : m
           ),
         };
       });
+      
       setConversations((prev) =>
         prev.map((c) => {
           if (c._id === conversationId && c.lastMessage?._id === messageId) {
-            return {
-              ...c,
-              lastMessage: { ...c.lastMessage, deleted: true, content: 'Tin nhắn đã bị thu hồi', type: 'system' }
-            };
+            return { ...c, lastMessage: { ...c.lastMessage, deleted: true, content: 'Tin nhắn đã bị thu hồi', type: 'system' } };
           }
           return c;
         })
       );
     };
 
+    const handleUpdateLastMessage = ({ conversationId, lastMessage, lastMessageAt }) => {
+      setConversations((prev) =>
+        sortConversations(prev.map((c) => {
+          if (c._id === conversationId) {
+            return { ...c, lastMessage, lastMessageAt };
+          }
+          return c;
+        }))
+      );
+    };
+
     const handleChatListRefresh = () => fetchConversations();
 
     socket.on('message:new', handleNewMessage);
-    socket.on('message:delivered', handleMessageDelivered);
     socket.on('message:read', handleMessageRead);
     socket.on('message:revoked', handleMessageRevoked);
+    socket.on('chat:update-last-message', handleUpdateLastMessage);
     socket.on('chat:list:refresh', handleChatListRefresh);
 
     return () => {
       socket.off('message:new', handleNewMessage);
-      socket.off('message:delivered', handleMessageDelivered);
       socket.off('message:read', handleMessageRead);
       socket.off('message:revoked', handleMessageRevoked);
+      socket.off('chat:update-last-message', handleUpdateLastMessage);
       socket.off('chat:list:refresh', handleChatListRefresh);
     };
   }, [socket, isConnected, appendMessage, fetchConversations]);
 
+  // ==================== LOAD MORE ====================
   const loadMoreMessages = useCallback(
     async (conversationId) => {
       const current = messages[conversationId];
@@ -323,7 +407,7 @@ export const ChatProvider = ({ children }) => {
           before: oldest._id,
           limit: 30,
         });
-        const older = res.data.messages || res.data || [];
+        const older = res.data?.messages || res.data || [];
         
         if (older.length > 0) {
           setMessages((prev) => ({
@@ -340,11 +424,12 @@ export const ChatProvider = ({ children }) => {
     [messages]
   );
 
+  // ==================== GROUP ACTIONS ====================
   const createGroup = useCallback(
     async (data) => {
       const res = await chatApi.createGroup(data);
       const newConv = res.data.conversation || res.data;
-      setConversations((prev) => [newConv, ...prev]);
+      setConversations((prev) => sortConversations([newConv, ...prev]));
       return newConv;
     },
     []
@@ -371,18 +456,21 @@ export const ChatProvider = ({ children }) => {
     );
   }, []);
 
+  // ==================== VALUE ====================
   const value = {
     conversations,
     activeConversation,
     messages,
     unreadCounts,
     totalUnread,
+    admins, // ⭐ Export danh sách Admin cho component Sidebar
     loadingConversations,
     loadingMessages,
     error,
 
     fetchConversations,
     openConversation,
+    openDirectChat,
     closeConversation,
     sendMessage,
     sendFile,
@@ -396,6 +484,7 @@ export const ChatProvider = ({ children }) => {
   return <ChatContext.Provider value={value}>{children}</ChatContext.Provider>;
 };
 
+// ==================== CUSTOM HOOK ====================
 export const useChat = () => {
   const context = useContext(ChatContext);
   if (!context) {

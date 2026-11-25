@@ -80,14 +80,14 @@ export default function ChatPage() {
   const chatPartner = getChatPartner(activeConversation);
 
   // ==================== HANDLERS ====================
-  const handleSelectConversation = (conv) => {
+    const handleSelectConversation = (conv) => {
+    // 1. Nếu click lại đúng cuộc trò chuyện đang mở -> Bỏ qua
     if (activeConversation?._id === conv._id) return;
-    if (activeConversation) closeConversation();
     
-    // Mở conversation mới
+    // 2. Mở conversation mới (Context sẽ tự xử lý setActive và gọi API lấy tin nhắn)
     openConversation(conv);
     
-    // Đảm bảo đóng cột phải khi đổi cuộc trò chuyện
+    // 3. Đảm bảo đóng cột phải khi đổi cuộc trò chuyện
     setIsRightPanelOpen(false);
   };
 

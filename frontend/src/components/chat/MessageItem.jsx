@@ -1,33 +1,104 @@
-import { useState } from 'react';
+import { useState, useEffect, useRef } from 'react';
+import axiosClient from '../../api/axiosClient';
 import {
-  FileText, Download, ExternalLink, Image as ImageIcon, Loader2,
+  FileText, Download, ExternalLink, Loader2,
 } from 'lucide-react';
 import ImagePreviewModal from './ImagePreviewModal';
 
+// =========================================================
+// HÀM SỬA LỖI FONT TIẾNG VIỆT TRIỆT ĐỂ
+// =========================================================
+
+const fixFileNameEncoding = (str) => {
+  if (!str) return 'Tệp đính kèm';
+
+  // Bổ sung ký tự ♦ ♣ ♥ ♠ vào danh sách nhận diện lỗi
+  const mojibakePattern = /Ã|Â|Ä|Å|áº|á»|â€|ðŸ|♦|♣|♥|♠/;
+
+  if (!mojibakePattern.test(str)) {
+    return str;
+  }
+
+  try {
+    const bytes = Uint8Array.from(
+      Array.from(str, (char) => char.charCodeAt(0))
+    );
+
+    const decoded = new TextDecoder('utf-8', {
+      fatal: true
+    }).decode(bytes);
+
+    // Nếu giải mã thành công và không còn ký tự lỗi
+    if (decoded && !/[♦♣♥♠]/.test(decoded)) {
+      return decoded;
+    }
+  } catch (error) {
+    // Nếu TextDecoder lỗi (fatal: true), thử dùng escape/unescape
+    try {
+      return decodeURIComponent(escape(str));
+    } catch (e) {
+      // ignore
+    }
+  }
+
+  return str;
+};
+
+
 /**
  * MessageItem — Render nội dung 1 tin nhắn theo type
- *
- * Props:
- * - message: object tin nhắn { type, content, fileUrl, fileName, fileSize, linkPreview, ... }
- * - isMine: boolean — tin nhắn của mình hay người khác (để style)
  */
 export default function MessageItem({ message, isMine }) {
   const [previewImage, setPreviewImage] = useState(null);
+  const [imageSrc, setImageSrc] = useState(null);
+  const [loadingImage, setLoadingImage] = useState(false);
+  const [downloadingFile, setDownloadingFile] = useState(false);
+  
+  const imageUrlRef = useRef(null);
+
+  // Tự động tải ảnh qua Axios
+  useEffect(() => {
+    if (message?.type === 'image' && message._id) {
+      setLoadingImage(true);
+      setImageSrc(null);
+      
+      axiosClient.get(`/chat/images/${message._id}`, { responseType: 'blob' })
+        .then((res) => {
+          const url = URL.createObjectURL(res.data);
+          imageUrlRef.current = url;
+          setImageSrc(url);
+        })
+        .catch((err) => {
+          // Bỏ qua lỗi 404 trong console cho đỡ rác mắt
+          if (err.response?.status !== 404) {
+            console.error('Lỗi tải ảnh:', err);
+          }
+        })
+        .finally(() => {
+          setLoadingImage(false);
+        });
+    }
+    
+    // Cleanup
+    return () => {
+      if (imageUrlRef.current) {
+        URL.revokeObjectURL(imageUrlRef.current);
+        imageUrlRef.current = null;
+      }
+    };
+  }, [message?._id, message?.type]);
 
   if (!message) return null;
 
-  // Hàm xử lý URL ảnh/file
-  const getImageUrl = (url) => {
-    if (!url || url === 'none') return null;
-    return url.startsWith('data:') || url.startsWith('http') ? url : `http://localhost:5000${url}`;
-  };
+  // Sửa tên file nếu có lỗi font
+  const displayFileName = fixFileNameEncoding(message.fileName);
 
-  // ==================== SYSTEM MESSAGE ====================
-  if (message.type === 'system') {
+  // ==================== SYSTEM / THU HỒI ====================
+  if (message.type === 'system' || message.deleted) {
     return (
       <div className="flex justify-center my-2">
         <span className="text-[11px] bg-gray-200 text-gray-600 font-semibold px-3 py-1 rounded-full italic">
-          {message.content}
+          {message.deleted ? 'Tin nhắn đã bị thu hồi' : message.content}
         </span>
       </div>
     );
@@ -35,7 +106,6 @@ export default function MessageItem({ message, isMine }) {
 
   // ==================== TEXT ====================
   if (message.type === 'text' || !message.type) {
-    // Hàm phát hiện URL trong văn bản
     const urlRegex = /(https?:\/\/[^\s]+)/g;
     const parts = message.content?.split(urlRegex) || [];
 
@@ -69,58 +139,85 @@ export default function MessageItem({ message, isMine }) {
         : `${(message.fileSize / 1024).toFixed(1)} KB`
       : '';
 
-    const fileUrl = getImageUrl(message.fileUrl);
+    const handleDownloadFile = async () => {
+      setDownloadingFile(true);
+      try {
+        const res = await axiosClient.get(`/chat/files/${message._id}/download`, {
+          responseType: 'blob',
+        });
+        const url = window.URL.createObjectURL(new Blob([res.data]));
+        const link = document.createElement('a');
+        link.href = url;
+        link.setAttribute('download', displayFileName); // Sử dụng tên đã fix
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+        window.URL.revokeObjectURL(url);
+      } catch (err) {
+        console.error('Lỗi tải file:', err);
+        alert('Không thể tải file, vui lòng thử lại!');
+      } finally {
+        setDownloadingFile(false);
+      }
+    };
 
     return (
-      <a
-        href={fileUrl}
-        target="_blank"
-        rel="noopener noreferrer"
-        download={message.fileName}
-        className={`flex items-center gap-2 p-2 rounded-lg transition min-w-[200px] ${
-          isMine
-            ? 'bg-white/40 hover:bg-white/60'
-            : 'bg-gray-100 hover:bg-gray-200'
+      <button
+        onClick={handleDownloadFile}
+        disabled={downloadingFile}
+        className={`flex items-center gap-2 p-2 rounded-lg transition min-w-[200px] text-left ${
+          isMine ? 'bg-white/40 hover:bg-white/60' : 'bg-gray-100 hover:bg-gray-200'
         }`}
       >
         <div className={`p-2 rounded-lg ${isMine ? 'bg-white/60' : 'bg-white'}`}>
           <FileText className={`w-5 h-5 ${isMine ? 'text-black' : 'text-gray-600'}`} />
         </div>
         <div className="flex-1 min-w-0">
-          <p className={`text-xs font-bold truncate ${isMine ? 'text-black' : 'text-black'}`}>
-            {message.fileName || 'File'}
+          <p className={`text-xs font-bold truncate ${isMine ? 'text-black' : 'text-black'}`} title={displayFileName}>
+            {displayFileName}
           </p>
           <p className={`text-[10px] ${isMine ? 'text-black/60' : 'text-gray-500'}`}>
             {sizeText || 'Tải về'}
           </p>
         </div>
-        <Download className={`w-4 h-4 flex-shrink-0 ${isMine ? 'text-black' : 'text-gray-500'}`} />
-      </a>
+        {downloadingFile ? (
+          <Loader2 className="w-4 h-4 flex-shrink-0 animate-spin text-gray-500" />
+        ) : (
+          <Download className={`w-4 h-4 flex-shrink-0 ${isMine ? 'text-black' : 'text-gray-500'}`} />
+        )}
+      </button>
     );
   }
 
   // ==================== IMAGE ====================
   if (message.type === 'image') {
-    const imageUrl = getImageUrl(message.fileUrl);
-
     return (
       <>
         <div
-          onClick={() =>
-            setPreviewImage({ src: imageUrl, name: message.fileName })
-          }
-          className="cursor-pointer rounded-lg overflow-hidden max-w-[240px] hover:opacity-90 transition border border-black/10"
+          onClick={() => {
+            if (imageSrc) setPreviewImage({ src: imageSrc, name: displayFileName });
+          }}
+          className={`rounded-lg overflow-hidden max-w-[240px] border border-black/10 ${
+            imageSrc ? 'cursor-pointer hover:opacity-90 transition' : ''
+          }`}
         >
-          <img
-            src={imageUrl}
-            alt={message.fileName || 'image'}
-            className="w-full h-auto object-cover max-h-64 bg-gray-100"
-            loading="lazy"
-            onError={(e) => {
-              e.target.onerror = null;
-              e.target.src = 'https://placehold.co/200x200?text=Loi+Anh';
-            }}
-          />
+          {loadingImage ? (
+            <div className="w-[240px] h-40 bg-gray-200 animate-pulse flex items-center justify-center">
+              <Loader2 className="w-6 h-6 animate-spin text-gray-400" />
+            </div>
+          ) : imageSrc ? (
+            <img
+              src={imageSrc}
+              alt={displayFileName}
+              className="w-full h-auto object-cover max-h-64 bg-gray-100"
+              loading="lazy"
+            />
+          ) : (
+            // Khung thay thế khi ảnh lỗi (không có viền đỏ chói)
+            <div className="w-[200px] h-12 bg-black/5 flex items-center justify-center text-[11px] text-black/50 rounded-lg italic">
+              Ảnh không khả dụng
+            </div>
+          )}
         </div>
         <ImagePreviewModal
           open={!!previewImage}
@@ -154,28 +251,16 @@ export default function MessageItem({ message, isMine }) {
         )}
         <div className="p-2">
           {preview.title && (
-            <p
-              className={`text-xs font-bold line-clamp-1 ${
-                isMine ? 'text-black' : 'text-black'
-              }`}
-            >
+            <p className={`text-xs font-bold line-clamp-1 ${isMine ? 'text-black' : 'text-black'}`}>
               {preview.title}
             </p>
           )}
           {preview.description && (
-            <p
-              className={`text-[10px] line-clamp-2 mt-0.5 ${
-                isMine ? 'text-black/70' : 'text-gray-500'
-              }`}
-            >
+            <p className={`text-[10px] line-clamp-2 mt-0.5 ${isMine ? 'text-black/70' : 'text-gray-500'}`}>
               {preview.description}
             </p>
           )}
-          <div
-            className={`flex items-center gap-1 mt-1 text-[10px] ${
-              isMine ? 'text-blue-800' : 'text-blue-600'
-            }`}
-          >
+          <div className={`flex items-center gap-1 mt-1 text-[10px] ${isMine ? 'text-blue-800' : 'text-blue-600'}`}>
             <ExternalLink className="w-3 h-3" />
             <span className="truncate">{message.content}</span>
           </div>

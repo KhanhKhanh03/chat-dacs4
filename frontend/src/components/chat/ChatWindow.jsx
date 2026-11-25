@@ -4,6 +4,7 @@ import {
   ChevronUp, ChevronDown
 } from 'lucide-react';
 import { Input, Spin, message as antdMessage, Tooltip } from 'antd';
+import EmojiPicker from 'emoji-picker-react'; // ⭐ Import thư viện Emoji
 import MessageBubble from './MessageBubble';
 import { useChat } from '../../contexts/ChatContext';
 import { useSocket } from '../../contexts/SocketContext';
@@ -38,14 +39,32 @@ export default function ChatWindow({
   const [typingUsers, setTypingUsers] = useState([]);
   const [showJumpToUnread, setShowJumpToUnread] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
+  
+  // State cho Emoji
+  const [showEmoji, setShowEmoji] = useState(false);
 
   const messagesEndRef = useRef(null);
   const messagesContainerRef = useRef(null);
   const fileInputRef = useRef(null);
   const firstUnreadRef = useRef(null);
   const typingTimeoutRef = useRef(null);
+  const emojiPickerRef = useRef(null); // Ref để đóng emoji khi click ra ngoài
+  
+  // Dùng để kiểm tra xem có tin nhắn mới hay không
+  const prevMessageCount = useRef(0);
 
   const convId = conversation?._id;
+
+  // Đóng bảng Emoji khi click ra ngoài
+  useEffect(() => {
+    const handleClickOutside = (event) => {
+      if (emojiPickerRef.current && !emojiPickerRef.current.contains(event.target)) {
+        setShowEmoji(false);
+      }
+    };
+    document.addEventListener('mousedown', handleClickOutside);
+    return () => document.removeEventListener('mousedown', handleClickOutside);
+  }, []);
 
   // ==================== MESSAGES ====================
   const currentMessages = useMemo(() => {
@@ -75,27 +94,15 @@ export default function ChatWindow({
 
     // 3. Tự động báo "Đã nhận" và "Đã xem" khi có tin nhắn mới
     const handleNewMessage = (message) => {
-      // Nếu tin nhắn không phải do mình gửi
       if ((message.senderId?._id || message.senderId) !== currentUser?._id) {
-        
-        // Báo Đã nhận
-        socket.emit('message:delivered', { 
-          conversationId: convId, 
-          messageId: message._id 
-        });
-
-        // Vì đang mở conversation này -> Báo Đã xem luôn
-        socket.emit('message:read', { 
-          conversationId: convId, 
-          messageId: message._id 
-        });
+        socket.emit('message:delivered', { conversationId: convId, messageId: message._id });
+        socket.emit('message:read', { conversationId: convId, messageId: message._id });
       }
     };
 
     socket.on('typing', handleTyping);
     socket.on('message:new', handleNewMessage);
 
-    // 4. Cleanup: Leave room & tắt lắng nghe
     return () => {
       socket.emit('conversation:leave', { conversationId: convId });
       socket.off('typing', handleTyping);
@@ -148,30 +155,54 @@ export default function ChatWindow({
 
   // ==================== SCROLL EFFECTS ====================
   useLayoutEffect(() => {
-    if (!loadingMessages && !isSearchOpen) {
-      messagesEndRef.current?.scrollIntoView({ behavior: 'auto' });
+    if (!loadingMessages) {
+      setTimeout(() => {
+        messagesEndRef.current?.scrollIntoView({ behavior: 'auto' });
+      }, 50);
     }
-  }, [convId, loadingMessages, isSearchOpen]);
+  }, [convId, loadingMessages]);
 
   useEffect(() => {
-    if (!loadingMessages && !firstUnreadMessage && !isSearchOpen) {
-      messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+    if (loadingMessages || isSearchOpen) return;
+    const container = messagesContainerRef.current;
+    if (!container) return;
+
+    const isNearBottom = container.scrollHeight - container.scrollTop - container.clientHeight < 250;
+
+    if (currentMessages.length > prevMessageCount.current) {
+      const lastMsg = currentMessages[currentMessages.length - 1];
+      const isMine = (lastMsg?.senderId?._id || lastMsg?.senderId) === currentUser?._id;
+
+      if (isNearBottom || isMine) {
+        messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+      }
     }
-  }, [currentMessages.length, loadingMessages, firstUnreadMessage, isSearchOpen]);
+    prevMessageCount.current = currentMessages.length;
+  }, [currentMessages.length, loadingMessages, isSearchOpen, currentUser?._id]);
 
   useEffect(() => {
     setShowJumpToUnread(!!firstUnreadMessage);
   }, [firstUnreadMessage]);
 
+  // Reset state khi đổi conversation
   useEffect(() => {
     setIsSearchOpen(false);
     setSearchMessageText('');
     setInputText('');
     setPendingFile(null);
     setTypingUsers([]);
+    setShowEmoji(false);
+    prevMessageCount.current = 0;
   }, [convId]);
 
   // ==================== HANDLERS ====================
+  
+  // Chọn Emoji
+  const onEmojiClick = (emojiObject) => {
+    setInputText((prev) => prev + emojiObject.emoji);
+    setShowEmoji(false);
+  };
+
   const handleSend = async () => {
     if (!convId) return;
     if (pendingFile) {
@@ -187,8 +218,11 @@ export default function ChatWindow({
       return;
     }
     if (!inputText.trim()) return;
+    
     const text = inputText.trim();
     setInputText('');
+    setShowEmoji(false); // Đóng emoji khi gửi
+    
     try {
       await sendMessage(convId, text);
       if (isSearchOpen) setIsSearchOpen(false);
@@ -411,14 +445,15 @@ export default function ChatWindow({
       {showJumpToUnread && !isSearchOpen && (
         <button 
           onClick={jumpToFirstUnread} 
-          className="absolute bottom-24 right-6 bg-black text-brand-mint px-4 py-2 rounded-full shadow-lg flex items-center gap-2 text-xs font-bold hover:bg-gray-800 transition z-20"
+          className="absolute bottom-24 right-6 bg-black text-brand-mint px-4 py-2 rounded-full shadow-lg flex items-center gap-2 text-xs font-bold hover:bg-gray-800 transition z-20 animate-bounce"
         >
           <ArrowUp className="w-4 h-4" /> Tin chưa đọc
         </button>
       )}
 
       {/* ================= INPUT ================= */}
-      <div className="p-4 bg-white border-t border-gray-200 flex-shrink-0">
+      <div className="p-4 bg-white border-t border-gray-200 flex-shrink-0 relative">
+        {/* File đính kèm preview */}
         {pendingFile && (
           <div className="mb-2 flex items-center gap-2 bg-brand-gray px-3 py-2 rounded-lg text-sm">
             <Paperclip className="w-4 h-4" />
@@ -426,14 +461,37 @@ export default function ChatWindow({
             <button onClick={() => setPendingFile(null)} className="text-gray-500 hover:text-red-500"><X className="w-4 h-4" /></button>
           </div>
         )}
-        <div className="flex items-center gap-2 bg-brand-gray border-2 border-gray-200 rounded-2xl px-3 py-2 focus-within:border-black transition-all shadow-sm">
+
+        <div className="flex items-center gap-2 bg-brand-gray border-2 border-gray-200 rounded-2xl px-3 py-2 focus-within:border-black transition-all shadow-sm relative">
           <button onClick={() => fileInputRef.current?.click()} className="text-gray-500 hover:text-black transition" disabled={uploading}><Paperclip className="w-5 h-5" /></button>
           <input ref={fileInputRef} type="file" onChange={handleFileSelect} className="hidden" />
+          
           <input
             type="text" value={inputText} onChange={handleInputChange} onKeyDown={handleKeyDown}
             placeholder="Nhập tin nhắn..." className="flex-1 bg-transparent outline-none text-sm text-black placeholder-gray-500 font-medium" disabled={uploading}
           />
-          <button className="text-gray-500 hover:text-black transition"><Smile className="w-5 h-5" /></button>
+          
+          {/* ⭐ NÚT EMOJI VÀ BẢNG CHỌN EMOJI */}
+          <div className="relative flex items-center" ref={emojiPickerRef}>
+            <button 
+              onClick={() => setShowEmoji(!showEmoji)} 
+              className={`transition ${showEmoji ? 'text-yellow-500' : 'text-gray-500 hover:text-black'}`}
+            >
+              <Smile className="w-5 h-5" />
+            </button>
+            {showEmoji && (
+              <div className="absolute bottom-12 right-0 z-50 shadow-2xl rounded-lg overflow-hidden border border-gray-200">
+                <EmojiPicker 
+                  onEmojiClick={onEmojiClick} 
+                  searchDisabled={true}
+                  skinTonesDisabled={true}
+                  height={350}
+                  width={300}
+                />
+              </div>
+            )}
+          </div>
+
           <button onClick={handleSend} disabled={uploading || (!inputText.trim() && !pendingFile)} className="bg-brand-mint text-white p-2.5 rounded-xl hover:bg-green-400 transition shadow-md disabled:opacity-50">
             {uploading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4 ml-0.5" />}
           </button>
