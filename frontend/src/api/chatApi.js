@@ -18,7 +18,11 @@ const chatApi = {
 
   // ==================== MESSAGES ====================
   getMessages: (conversationId, params = {}) => axiosClient.get(`/chat/conversations/${conversationId}/messages`, { params }),
-  sendMessage: (conversationId, content) => axiosClient.post(`/chat/conversations/${conversationId}/messages`, { content }),
+  
+  // ⭐ Cập nhật thêm tham số replyTo (ID của tin nhắn được trả lời)
+  sendMessage: (conversationId, content, replyTo = null) => 
+    axiosClient.post(`/chat/conversations/${conversationId}/messages`, { content, replyTo }),
+    
   sendFile: (conversationId, file, onUploadProgress) => {
     const formData = new FormData();
     formData.append('file', file);
@@ -34,6 +38,15 @@ const chatApi = {
   revokeMessage: (messageId) => axiosClient.delete(`/chat/messages/${messageId}`), // Khớp với router.delete('/messages/:messageId')
   
   getFirstUnread: (conversationId) => axiosClient.get(`/chat/conversations/${conversationId}/unread-first`),
+
+  // ==================== GHIM TIN NHẮN (MỚI) ====================
+  pinMessage: (messageId) => axiosClient.patch(`/chat/messages/${messageId}/pin`),
+  unpinMessage: (messageId) => axiosClient.patch(`/chat/messages/${messageId}/unpin`),
+  getPinnedMessages: (conversationId) => axiosClient.get(`/chat/conversations/${conversationId}/pinned`),
+
+  // ==================== AI FEATURES (MỚI) ====================
+  summarizeUnread: (conversationId) => axiosClient.post(`/chat/conversations/${conversationId}/summarize`),
+  smartSearch: (conversationId, query) => axiosClient.get(`/chat/conversations/${conversationId}/smart-search`, { params: { q: query } }),
 
   // ==================== SEARCH & MEDIA ====================
   searchMessages: (conversationId, keyword) => axiosClient.get(`/chat/conversations/${conversationId}/search`, { params: { q: keyword } }),

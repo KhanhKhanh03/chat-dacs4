@@ -1,7 +1,7 @@
 const Conversation = require('../models/Conversation');
 const Message = require('../models/Message');
 const User = require('../models/User');
-const Document = require('../models/Document'); // ⭐ ĐÃ THÊM IMPORT NÀY
+const Document = require('../models/Document');
 const cryptoService = require('./cryptoService');
 
 /**
@@ -210,11 +210,12 @@ class ChatService {
   }
 
   // ============================================================
-  // 2. MESSAGES (CÓ MÃ HÓA)
+  // 2. MESSAGES (CÓ MÃ HÓA & REPLY)
   // ============================================================
 
   async sendMessage(conversationId, senderId, data) {
-    const { type = 'text', content, linkPreview = null } = data;
+    // ⭐ Đã thêm replyTo vào destructuring
+    const { type = 'text', content, linkPreview = null, replyTo = null } = data;
 
     if (!['text', 'link'].includes(type)) {
       throw new Error('Invalid message type for this method');
@@ -236,6 +237,7 @@ class ChatService {
       type,
       content: encryptedContent,
       signature,
+      replyTo: replyTo, // ⭐ Lưu ID tin nhắn được reply vào DB
       ...(type === 'link' && linkPreview ? { linkPreview } : {}),
     });
 
@@ -244,10 +246,11 @@ class ChatService {
     conv.markRead(senderId);
     await conv.save();
 
+    // Trả về kèm thông tin replyTo để Controller có thể populate
     const populated = await Message.findById(message._id).populate('senderId', 'fullName avatar').lean();
     return {
       ...populated,
-      content: content.trim(), // Nội dung gốc
+      content: content.trim(), // Trả về nội dung gốc (chưa mã hóa) cho Controller
     };
   }
 
@@ -281,15 +284,12 @@ class ChatService {
 
   /**
    * Thu hồi tin nhắn (Hard Delete)
-   * - Xóa Document (nếu là file/ảnh)
-   * - Xóa vĩnh viễn Message khỏi DB
    */
   async revokeMessage(messageId, userId) {
     try {
       const message = await Message.findById(messageId);
       if (!message) throw new Error('Không tìm thấy tin nhắn hoặc tin nhắn đã bị thu hồi');
 
-      // Chỉ người gửi mới được thu hồi
       if (message.senderId.toString() !== userId.toString()) {
         throw new Error('Bạn không có quyền thu hồi tin nhắn này');
       }
@@ -341,15 +341,19 @@ class ChatService {
       if (anchor) query.createdAt = { $lt: anchor.createdAt };
     }
 
+    // Đã populate replyTo để lấy nội dung tin nhắn gốc
     const messages = await Message.find(query)
       .sort({ createdAt: -1 })
       .limit(Math.min(limit, 100))
       .populate('senderId', 'fullName avatar role')
+      .populate({ path: 'replyTo', populate: { path: 'senderId', select: 'fullName' } })
       .lean();
 
     const decryptedMessages = messages.map((msg) => ({
       ...msg,
       content: msg.content ? cryptoService.decryptText(msg.content) : '',
+      // Giải mã luôn nội dung tin nhắn được reply (nếu có)
+      ...(msg.replyTo && msg.replyTo.content ? { replyTo: { ...msg.replyTo, content: cryptoService.decryptText(msg.replyTo.content) } } : {})
     }));
 
     return decryptedMessages.reverse();

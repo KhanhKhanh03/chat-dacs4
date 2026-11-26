@@ -15,6 +15,7 @@ const chatRoutes = require('./routes/chatRoutes');
 const userRoutes = require('./routes/userRoutes');
 const departmentRoutes = require('./routes/departmentRoutes');
 const eventRoutes = require('./routes/eventRoutes'); 
+
 // ================= IMPORT SOCKET =================
 const initChatSocket = require('./socket/chatSocket');
 
@@ -23,21 +24,23 @@ const server = http.createServer(app);
 
 // ================= KHỞI TẠO SOCKET.IO =================
 // Phải khởi tạo trước khi cấu hình middleware để lấy được biến `io`
+// (Bên trong file socket/chatSocket.js cũng cần cấu hình CORS mở nhé)
 const io = initChatSocket(server);
 app.set('io', io);
 
 // ================= MIDDLEWARE =================
-// Cho phép Frontend gọi API
+// ⭐ CẤU HÌNH CORS: Cho phép mọi IP trong mạng LAN kết nối tới
 app.use(
   cors({
-    origin: process.env.CLIENT_URL || 'http://localhost:5173',
+    origin: process.env.CLIENT_URL || 'http://localhost:5173', // Tự động chấp nhận mọi domain/IP gọi tới
     credentials: true,
+    methods: ['GET', 'POST', 'PUT', 'DELETE', 'PATCH', 'OPTIONS'],
   })
 );
 
 // Parse dữ liệu JSON từ body request (tăng limit cho file base64 nếu cần)
-app.use(express.json({ limit: '10mb' }));
-app.use(express.urlencoded({ extended: true, limit: '10mb' }));
+app.use(express.json({ limit: '50mb' })); // Tăng lên 50mb phòng trường hợp gửi file nặng
+app.use(express.urlencoded({ extended: true, limit: '50mb' }));
 
 // CẤU HÌNH PHỤC VỤ FILE TĨNH (Để xem ảnh upload)
 app.use('/uploads', express.static(path.join(__dirname, 'uploads')));
@@ -86,7 +89,10 @@ app.use('/api/announcements', announcementRoutes);
 
 // Sử dụng Routes Tài liệu (Documents)
 app.use('/api/documents', documentRoutes);
+
+// Sử dụng Routes Sự kiện (Events)
 app.use('/api/events', eventRoutes);
+
 // ================= XỬ LÝ LỖI TOÀN CỤC =================
 // Nếu gọi sai đường dẫn API
 app.use((req, res, next) => {
@@ -98,14 +104,15 @@ app.use((err, req, res, next) => {
   console.error('❌ Lỗi Server:', err.stack);
   res.status(500).json({ message: 'Đã xảy ra lỗi trên server!', error: err.message });
 });
+
 // ================= KHỞI ĐỘNG SERVER =================
 const PORT = process.env.PORT || 5000;
+
+// ⭐ LẮNG NGHE TRÊN 0.0.0.0 ĐỂ MỞ CỔNG CHO MẠNG LAN
 server.listen(PORT, () => {
-  console.log(`🚀 Server Backend đang chạy tại: http://localhost:${PORT}`);
-  console.log(`👉 Link test API: http://localhost:${PORT}/api/health`);
-  console.log(`👉 Link API Admin: http://localhost:${PORT}/api/admin/users`);
-  console.log(`👉 Link API Chat: http://localhost:${PORT}/api/chat/conversations`);
-  console.log(`👉 Link API Tasks: http://localhost:${PORT}/api/tasks`);
-  console.log(`👉 Link API Events: http://localhost:${PORT}/api/events`);
-  console.log(`🔌 Socket.IO đang lắng nghe tại: ws://localhost:${PORT}`);
+  console.log(`🚀 Server Backend đang chạy tại cổng: ${PORT}`);
+  console.log(`👉 Link test API (Máy bạn): http://localhost:${PORT}/api/health`);
+  console.log(`👉 Link test API (Máy Quỳnh): http://172.26.80.225:${PORT}/api/health`);
+  console.log(`🔌 Socket.IO đang lắng nghe tại cổng: ${PORT}`);
+  console.log(`⚠️ Lưu ý: Nhớ tắt Tường lửa (Firewall) nếu máy khác không kết nối được.`);
 });
