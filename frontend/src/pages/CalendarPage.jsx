@@ -1,14 +1,13 @@
-import { useMemo, useState, useEffect } from 'react';
-import { Card, Button, Tag, Modal, Input, Select, DatePicker, TimePicker, message, Popconfirm, Spin } from 'antd';
+import { useMemo, useState, useEffect, useRef } from 'react';
+import { Card, Button, Tag, Modal, Input, Select, DatePicker, TimePicker, message, Popconfirm, Spin, Avatar } from 'antd';
 import {
   ChevronLeft, ChevronRight, Plus, CalendarDays, Clock3, MapPin, 
-  Users, CalendarCheck, X, Edit, Trash2, Video, Link
+  Users, CalendarCheck, X, Edit, Trash2, Video, Link, Bell, AlignLeft
 } from 'lucide-react';
 import dayjs from 'dayjs';
 import { eventApi } from '../api/eventApi';
 import { useAuth } from '../contexts/AuthContext';
 import axiosClient from '../api/axiosClient';
-
 const TYPE_CONFIG = {
   important: {
     label: 'Important',
@@ -33,10 +32,12 @@ const TYPE_CONFIG = {
 export default function CalendarPage() {
   const { user } = useAuth();
   const [currentMonth, setCurrentMonth] = useState(dayjs());
-  const [viewMode, setViewMode] = useState('month'); // month | week | day
-  const [events, setEvents] = useState([]); // Sự kiện từ DB
-  const [taskDeadlines, setTaskDeadlines] = useState([]); // Deadline từ Task
+  const [viewMode, setViewMode] = useState('month'); // Only month | week
+  
+  const [events, setEvents] = useState([]); 
+  const [taskDeadlines, setTaskDeadlines] = useState([]); 
   const [loading, setLoading] = useState(true);
+  const [reminder, setReminder] = useState(null);
   
   const [selectedEvent, setSelectedEvent] = useState(null);
   const [isCreateOpen, setIsCreateOpen] = useState(false);
@@ -53,18 +54,18 @@ export default function CalendarPage() {
   const year = currentMonth.year();
   const month = currentMonth.month();
 
-  // Fetch dữ liệu
+  // ================= FETCH DATA =================
   const fetchCalendarData = async () => {
     try {
       setLoading(true);
       const res = await eventApi.getAll(month + 1, year);
       
-      // Map sự kiện từ DB sang format của UI
       const mappedEvents = res.data.events.map(ev => {
         const d = dayjs(ev.start);
         return {
           ...ev,
           id: ev._id,
+          start: d, // Add start for easier filtering
           day: d.date(),
           month: d.month(),
           year: d.year(),
@@ -73,13 +74,13 @@ export default function CalendarPage() {
         };
       });
 
-      // Map Task Deadline thành sự kiện loại 'danger'
       const mappedTasks = res.data.tasks.map(t => {
         const d = dayjs(t.deadline);
         return {
           id: `task-${t._id}`,
           title: `[Task] ${t.title}`,
           type: 'danger',
+          start: d, // Include start for tasks
           day: d.date(),
           month: d.month(),
           year: d.year(),
@@ -100,16 +101,60 @@ export default function CalendarPage() {
 
   useEffect(() => { fetchCalendarData(); }, [currentMonth]);
 
-    // Fetch danh sách user để chọn người tham gia
+    // ================= REMINDER POPUP =================
+  const dismissedIds = useRef(new Set()); // Store IDs dismissed with Close
+  const snoozedUntil = useRef({}); // Store Snooze expiration times
+  const reminderRef = useRef(null);
+
+  // Update ref whenever reminder state changes
   useEffect(() => {
-    // Đổi /admin/users thành /users/basic-list
+    reminderRef.current = reminder;
+  }, [reminder]);
+
+  useEffect(() => {
+    const checkUpcomingEvents = () => {
+      // Stop scanning while a popup is visible
+      if (reminderRef.current) return; 
+
+      const now = dayjs();
+      const upcoming = events.find(e => {
+        if (!e.start) return false;
+        if (dismissedIds.current.has(e.id)) return false; // Ignore dismissed events
+        
+        const startTime = dayjs(e.start);
+        const diffMinutes = startTime.diff(now, 'minute');
+        
+        // Event starting within the next 120 minutes
+        if (diffMinutes > 0 && diffMinutes <= 120) {
+          const snoozeTime = snoozedUntil.current[e.id];
+          // Do not show again during the 5-minute snooze period
+          if (snoozeTime && now.valueOf() < snoozeTime) {
+            return false; 
+          }
+          return true;
+        }
+        return false;
+      });
+
+      if (upcoming) {
+        setReminder(upcoming);
+      }
+    };
+
+    checkUpcomingEvents();
+    // Scan every 5 seconds to respond promptly after Snooze expires
+    const interval = setInterval(checkUpcomingEvents, 5000);
+    return () => clearInterval(interval);
+  }, [events]);
+
+  // Fetch user list
+  useEffect(() => {
     axiosClient.get('/users/basic-list') 
       .then(res => setUsersList(res.data))
-      .catch((err) => {
-        console.error('Không thể tải danh sách nhân viên', err);
-      });
+      .catch((err) => console.error(err));
   }, []);
-  // Gộp sự kiện và deadline
+
+  // ================= HELPERS =================
   const allItems = [...events, ...taskDeadlines];
 
   const daysInMonth = currentMonth.daysInMonth();
@@ -163,13 +208,12 @@ export default function CalendarPage() {
       return messageApi.warning('Please enter event name, date, and time.');
     }
 
-    // Gộp ngày và giờ lại thành chuỗi ISO
     const startDateTime = dayjs(form.date).hour(form.time.hour()).minute(form.time.minute()).second(0);
     
     const payload = {
       title: form.title.trim(),
       start: startDateTime.toISOString(),
-      end: startDateTime.add(1, 'hour').toISOString(), // Mặc định 1 tiếng
+      end: startDateTime.add(1, 'hour').toISOString(),
       type: form.type,
       location: form.location,
       onlineLink: form.onlineLink,
@@ -208,8 +252,65 @@ export default function CalendarPage() {
   return (
     <div className="flex h-full min-h-0 w-full flex-col overflow-hidden bg-[#F3F4F6] p-4 sm:p-5 lg:p-6">
       {contextHolder}
+            
+            {/* ================= REMINDER POPUP ================= */}
+      {reminder && (
+        <div className="fixed bottom-8 right-8 z-[9999] animate-in slide-in-from-bottom-5 fade-in duration-500">
+          <div className="relative overflow-hidden rounded-2xl bg-white/90 p-4 shadow-[0_20px_50px_rgba(20,35,25,0.15)] backdrop-blur-md border border-[#e9ede8] w-[340px]">
+            <div className="absolute -right-4 -top-4 h-24 w-24 rounded-full bg-[#90EE90]/30 blur-2xl"></div>
+            
+            <div className="flex items-start gap-4 relative z-10">
+              <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-[#90EE90] text-black shadow-sm">
+                <Bell size={24} className="animate-pulse" />
+              </div>
+              <div className="flex-1">
+                <div className="flex items-center gap-2 mb-1">
+                  <span className="text-[10px] font-black uppercase tracking-widest text-[#65C765]">Upcoming</span>
+                  <span className="flex h-2 w-2 rounded-full bg-red-500 animate-ping"></span>
+                </div>
+                <h4 className="font-bold text-sm text-black line-clamp-2">{reminder.title}</h4>
+                <p className="text-xs text-gray-500 mt-1 flex items-center gap-1 font-semibold">
+                  <Clock3 size={13} /> Starts at {dayjs(reminder.start).format('HH:mm')} today
+                </p>
+                
+                {/* REMINDER ACTIONS */}
+                <div className="mt-3 flex gap-2">
+                  <button 
+                    onClick={() => {
+                      // Show again after 5 minutes
+                      snoozedUntil.current[reminder.id] = dayjs().add(5, 'minute').valueOf();
+                      setReminder(null);
+                    }}
+                    className="text-[10px] font-bold bg-gray-100 hover:bg-gray-200 text-gray-700 px-2.5 py-1.5 rounded-lg transition"
+                  >
+                    Remind me in 5 minutes
+                  </button>
+                  <button 
+                    onClick={() => {
+                      // Dismiss permanently
+                      dismissedIds.current.add(reminder.id);
+                      setReminder(null);
+                    }}
+                    className="text-[10px] font-bold bg-[#90EE90]/30 hover:bg-[#90EE90]/50 text-green-800 px-2.5 py-1.5 rounded-lg transition"
+                  >
+                    Got it
+                  </button>
+                </div>
+              </div>
+              
+              {/* Quick close button */}
+              <button onClick={() => {
+                dismissedIds.current.add(reminder.id);
+                setReminder(null);
+              }} className="text-gray-400 hover:text-black transition" title="Close">
+                <X size={16} />
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
-      {/* ================= HEADER ================= */}
+      {/* HEADER */}
       <section className="mb-4 flex shrink-0 flex-wrap items-center justify-between gap-4">
         <div>
           <div className="mb-1 flex items-center gap-2 text-[10px] font-bold uppercase tracking-widest text-[#65C765]">
@@ -236,12 +337,12 @@ export default function CalendarPage() {
         </div>
 
         <div className="flex gap-2">
-          {/* Tabs chuyển đổi chế độ xem */}
+          {/* Day view removed */}
           <div className="flex bg-gray-200 p-1 rounded-xl mr-2">
-            {['month', 'week', 'day'].map(m => (
+            {['month', 'week'].map(m => (
               <button 
                 key={m} onClick={() => setViewMode(m)}
-                className={`px-3 py-1 text-xs font-bold capitalize rounded-lg transition ${viewMode === m ? 'bg-white shadow-sm text-black' : 'text-gray-500'}`}
+                className={`px-4 py-1.5 text-xs font-bold capitalize rounded-lg transition ${viewMode === m ? 'bg-white shadow-sm text-black' : 'text-gray-500'}`}
               >{m}</button>
             ))}
           </div>
@@ -252,7 +353,7 @@ export default function CalendarPage() {
         </div>
       </section>
 
-      {/* ================= LỊCH ================= */}
+      {/* CALENDAR */}
       {loading ? <div className="flex-1 flex justify-center items-center"><Spin size="large" /></div> : (
         <Card bordered={false} className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-2xl shadow-sm" styles={{ body: { height: '100%', padding: 0, display: 'flex', flexDirection: 'column' } }}>
           
@@ -276,7 +377,7 @@ export default function CalendarPage() {
             ))}
           </div>
 
-          {/* CHẾ ĐỘ XEM THÁNG */}
+          {/* MONTH VIEW */}
           {viewMode === 'month' && (
             <div className="flex min-h-0 flex-1 flex-col">
               <div className="grid shrink-0 grid-cols-7 border-b border-gray-100 bg-[#FAFBFA]">
@@ -314,65 +415,201 @@ export default function CalendarPage() {
             </div>
           )}
 
-          {/* CHẾ ĐỘ XEM TUẦN / NGÀY (Dạng danh sách) */}
-          {viewMode !== 'month' && (
-            <div className="flex-1 overflow-y-auto p-4">
-              <h3 className="font-bold text-lg mb-4">Upcoming Events ({viewMode === 'week' ? 'This Week' : 'Today'})</h3>
-              <div className="space-y-3">
-                {monthEvents.map(ev => (
-                  <div key={ev.id} onClick={() => setSelectedEvent(ev)} className="p-4 border border-gray-200 rounded-xl hover:bg-gray-50 cursor-pointer flex justify-between items-center bg-white">
-                     <div>
-                       <div className="font-bold text-black">{ev.title}</div>
-                       <div className="text-xs text-gray-500 mt-1">{formatDate(ev.day)} • {ev.time}</div>
-                     </div>
-                     <Tag className={TYPE_CONFIG[ev.type].tag}>{TYPE_CONFIG[ev.type].label}</Tag>
-                  </div>
-                ))}
-                {monthEvents.length === 0 && <p className="text-gray-500">No events in this period.</p>}
+          {/* WEEK VIEW (24 HOURS - TASKS - OVERLAPPING TIME) */}
+          {viewMode === 'week' && (() => {
+            const startOfWeek = currentMonth.startOf('week').add(1, 'day'); 
+            const displayDays = Array.from({ length: 7 }, (_, i) => startOfWeek.add(i, 'day'));
+
+            // Show all 24 hours
+            const hours = Array.from({ length: 24 }, (_, i) => i);
+
+            const getEventsForDate = (date) => {
+              return monthEvents.filter(e => dayjs(e.start).isSame(date, 'day'));
+            };
+
+            return (
+              <div className="flex-1 overflow-y-auto custom-scrollbar p-4 bg-white rounded-b-2xl relative">
+                {/* Sticky day header */}
+                <div className="grid grid-cols-[60px_repeat(7,1fr)] sticky top-0 z-20 bg-white shadow-sm border-b border-gray-100">
+                  <div className="p-2"></div>
+                  {displayDays.map(date => {
+                    const isToday = date.isSame(dayjs(), 'day');
+                    return (
+                      <div key={date.toString()} className={`p-2 text-center border-l border-gray-100 flex flex-col items-center justify-center ${isToday ? 'bg-[#90EE90]/10' : ''}`}>
+                        <span className="text-[10px] font-bold text-gray-400 uppercase">{date.format('ddd')}</span>
+                        <span className={`flex h-8 w-8 items-center justify-center rounded-full text-sm font-black mt-1 ${isToday ? 'bg-black text-[#90EE90]' : 'text-gray-700'}`}>
+                          {date.format('DD')}
+                        </span>
+                      </div>
+                    );
+                  })}
+                </div>
+
+                {/* 24-hour time grid */}
+                <div className="relative mt-1">
+                  {hours.map(hour => (
+                    <div key={hour} className="grid grid-cols-[60px_repeat(7,1fr)] min-h-[60px]">
+                      {/* Hour column (00:00 -> 23:00) */}
+                      <div className="text-[10px] font-bold text-gray-400 text-right pr-3 pt-2 border-r border-transparent">
+                        {String(hour).padStart(2, '0')}:00
+                      </div>
+                      
+                      {/* Events column for each day */}
+                      {displayDays.map(date => {
+                        const dayEvents = getEventsForDate(date);
+                        const currentHourEvents = dayEvents.filter(e => dayjs(e.start).hour() === hour);
+
+                        return (
+                          <div key={date.toString() + hour} className="border-l border-gray-100 border-b border-gray-50 relative group">
+                            <div className="absolute top-0 left-0 w-full border-t border-dashed border-gray-100 opacity-50 z-0"></div>
+                            
+                            {/* Use flex to split space between overlapping events */}
+                            <div className="flex h-full w-full absolute top-0 left-0 z-10">
+                              {currentHourEvents.map((ev) => {
+                                const config = TYPE_CONFIG[ev.type] || TYPE_CONFIG.normal;
+                                return (
+                                  <div 
+                                    key={ev.id} 
+                                    onClick={() => setSelectedEvent(ev)}
+                                    className={`flex-1 m-0.5 p-1 rounded-md text-[9px] font-bold cursor-pointer shadow-sm hover:shadow-md hover:brightness-95 transition-all truncate border-l-2 ${config.event}`}
+                                    title={`${ev.time} - ${ev.title}`}
+                                  >
+                                    <span className="block font-black">{dayjs(ev.start).format('HH:mm')}</span>
+                                    <span className="block truncate">{ev.title}</span>
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  ))}
+                </div>
               </div>
-            </div>
-          )}
+            );
+          })()}
         </Card>
       )}
 
-      {/* MODAL CHI TIẾT */}
-      <Modal open={!!selectedEvent && !isCreateOpen} onCancel={() => setSelectedEvent(null)} footer={null} centered width={440} closeIcon={<X size={17} />} title={null}>
+            {/* DETAILS MODAL */}
+      <Modal 
+        open={!!selectedEvent && !isCreateOpen} 
+        onCancel={() => setSelectedEvent(null)} 
+        footer={null} 
+        centered 
+        width={500} 
+        closeIcon={<X size={20} className="text-gray-500 hover:text-black transition" />} 
+        title={null}
+        styles={{ body: { padding: 0 } }}
+        className="overflow-hidden rounded-2xl"
+      >
         {selectedEvent && (
-          <div className="pt-4">
-            <div className="mb-4 flex items-center gap-2">
-              <span className={`rounded-lg px-3 py-1.5 text-xs font-bold ${TYPE_CONFIG[selectedEvent.type]?.tag}`}>{TYPE_CONFIG[selectedEvent.type]?.label}</span>
-              <span className="text-xs text-gray-400">{formatDate(selectedEvent.day)}</span>
+          <div className="flex flex-col">
+            {/* HEADER: Color based on event type */}
+            <div className={`px-6 pt-8 pb-6 relative overflow-hidden ${
+              selectedEvent.type === 'important' ? 'bg-gradient-to-r from-green-50 to-[#90EE90]/20' : 
+              selectedEvent.type === 'danger' ? 'bg-gradient-to-r from-red-50 to-orange-50' : 
+              'bg-gradient-to-r from-blue-50 to-indigo-50'
+            }`}>
+              <div className="absolute -right-10 -top-10 w-40 h-40 bg-white/40 rounded-full blur-2xl"></div>
+              
+              <div className="relative z-10 flex items-center gap-2 mb-3">
+                <span className={`px-2.5 py-1 rounded-md text-[10px] font-black uppercase tracking-wider ${
+                  selectedEvent.type === 'important' ? 'bg-[#90EE90] text-green-900' : 
+                  selectedEvent.type === 'danger' ? 'bg-red-500 text-white' : 
+                  'bg-blue-500 text-white'
+                }`}>
+                  {TYPE_CONFIG[selectedEvent.type]?.label}
+                </span>
+                <span className="text-xs font-bold text-gray-500 uppercase flex items-center gap-1">
+                  <CalendarDays size={13}/> {dayjs(selectedEvent.start).format('dddd, DD/MM/YYYY')}
+                </span>
+              </div>
+              <h2 className="text-2xl font-black text-gray-900 leading-tight">{selectedEvent.title}</h2>
             </div>
-            <h2 className="text-xl font-black text-black">{selectedEvent.title}</h2>
-            <p className="mt-2 text-sm leading-relaxed text-gray-500">{selectedEvent.description || 'No description.'}</p>
-            
-            <div className="mt-5 space-y-3 rounded-xl bg-gray-50 p-4">
-              <div className="flex items-center gap-3 text-sm text-gray-600"><Clock3 size={17} className="text-[#65C765]" /> {selectedEvent.time}</div>
-              <div className="flex items-center gap-3 text-sm text-gray-600"><MapPin size={17} className="text-[#65C765]" /> {selectedEvent.location || 'Not specified'}</div>
+
+            {/* BODY: Event details */}
+            <div className="p-6 bg-white space-y-6">
+              
+              {/* Time and location grid */}
+              <div className="grid grid-cols-2 gap-4">
+                <div className="p-4 rounded-xl border border-gray-100 bg-gray-50/50 flex flex-col gap-1">
+                  <span className="text-[10px] font-bold text-gray-400 uppercase tracking-wider flex items-center gap-1"><Clock3 size={12}/> Time</span>
+                  <span className="font-bold text-sm text-gray-800">
+                    {dayjs(selectedEvent.start).format('HH:mm')} - {dayjs(selectedEvent.end).format('HH:mm')}
+                  </span>
+                </div>
+                <div className="p-4 rounded-xl border border-gray-100 bg-gray-50/50 flex flex-col gap-1">
+                  <span className="text-[10px] font-bold text-gray-400 uppercase tracking-wider flex items-center gap-1"><MapPin size={12}/> Location</span>
+                  <span className="font-bold text-sm text-gray-800 truncate" title={selectedEvent.location || 'Not specified'}>
+                    {selectedEvent.location || 'Not specified'}
+                  </span>
+                </div>
+              </div>
+
+              {/* Online link (if available) */}
               {selectedEvent.onlineLink && (
-                <div className="flex items-center gap-3 text-sm text-blue-600">
-                  <Video size={17} /> <a href={selectedEvent.onlineLink} target="_blank" rel="noreferrer" className="hover:underline">Join Online Meeting</a>
+                <a 
+                  href={selectedEvent.onlineLink} 
+                  target="_blank" 
+                  rel="noreferrer" 
+                  className="flex items-center justify-between p-4 rounded-xl border-2 border-blue-100 bg-blue-50 hover:bg-blue-100 transition group"
+                >
+                  <div className="flex items-center gap-3">
+                    <div className="p-2 bg-blue-500 text-white rounded-lg group-hover:scale-110 transition-transform"><Video size={18}/></div>
+                    <div>
+                      <p className="text-sm font-bold text-blue-900">Join online meeting</p>
+                      <p className="text-[11px] text-blue-600 font-medium">Click to open Google Meet / Zoom</p>
+                    </div>
+                  </div>
+                  <ChevronRight size={18} className="text-blue-400" />
+                </a>
+              )}
+
+              {/* Description */}
+              <div>
+                <h4 className="text-xs font-black text-gray-400 uppercase tracking-wider mb-2 flex items-center gap-1"><AlignLeft size={14}/> Event description</h4>
+                <div className="p-4 rounded-xl border border-gray-100 bg-gray-50 text-sm text-gray-600 leading-relaxed max-h-[20vh] overflow-y-auto custom-scrollbar whitespace-pre-wrap">
+                  {selectedEvent.description || 'No detailed description for this event.'}
+                </div>
+              </div>
+
+              {/* Participants */}
+              {selectedEvent.participants && selectedEvent.participants.length > 0 && (
+                <div>
+                  <h4 className="text-xs font-black text-gray-400 uppercase tracking-wider mb-3 flex items-center gap-1"><Users size={14}/> Participants ({selectedEvent.participants.length})</h4>
+                  <div className="flex flex-wrap gap-2">
+                    {selectedEvent.participants.map(p => (
+                      <div key={p._id} className="flex items-center gap-2 bg-gray-100 border border-gray-200 pl-1 pr-3 py-1 rounded-full">
+                        <Avatar src={p.avatar !== 'none' ? p.avatar : null} size={24} className="bg-[#285C43] text-white font-bold text-[10px]">
+                          {p.fullName?.charAt(0)}
+                        </Avatar>
+                        <span className="text-xs font-bold text-gray-700">{p.fullName}</span>
+                      </div>
+                    ))}
+                  </div>
                 </div>
               )}
             </div>
 
-            <div className="flex gap-2 mt-5">
-              {/* Chỉ hiện Sửa/Xóa nếu là Admin hoặc người tạo */}
+            {/* FOOTER: Actions */}
+            <div className="p-4 border-t border-gray-100 bg-gray-50 flex justify-end gap-3 rounded-b-2xl">
               {(user?.role === 'admin' || selectedEvent.createdBy === user?._id) && selectedEvent.isEvent && (
                 <>
-                  <Button block onClick={() => openEditModal(selectedEvent)} icon={<Edit size={16}/>} className="h-10 rounded-xl border-gray-300 font-bold">Edit</Button>
-                  <Popconfirm title="Delete this event?" onConfirm={() => handleDeleteEvent(selectedEvent.id)} okButtonProps={{danger:true}}>
-                    <Button block danger icon={<Trash2 size={16}/>} className="h-10 rounded-xl font-bold">Delete</Button>
+                  <Popconfirm title="Delete this event?" onConfirm={() => handleDeleteEvent(selectedEvent.id)} okButtonProps={{danger:true}} okText="Delete" cancelText="Cancel">
+                    <Button icon={<Trash2 size={16}/>} className="h-10 rounded-xl font-bold border-red-200 text-red-600 hover:bg-red-50">Delete</Button>
                   </Popconfirm>
+                  <Button onClick={() => openEditModal(selectedEvent)} icon={<Edit size={16}/>} className="h-10 rounded-xl font-bold border-gray-300">Edit</Button>
                 </>
               )}
-              <Button block onClick={() => setSelectedEvent(null)} className="h-10 rounded-xl border-none bg-black font-bold text-[#90EE90]">Close</Button>
+              <Button onClick={() => setSelectedEvent(null)} className="h-10 rounded-xl border-none bg-black font-bold text-[#90EE90] hover:bg-gray-800 px-6">Close</Button>
             </div>
           </div>
         )}
       </Modal>
 
-      {/* MODAL TẠO / SỬA */}
+      {/* CREATE / EDIT MODAL */}
       <Modal
         open={isCreateOpen}
         onCancel={() => setIsCreateOpen(false)}
