@@ -8,7 +8,6 @@ import ImagePreviewModal from './ImagePreviewModal';
 // =========================================================
 // HÀM SỬA LỖI FONT TIẾNG VIỆT TRIỆT ĐỂ
 // =========================================================
-
 const fixFileNameEncoding = (str) => {
   if (!str) return 'Tệp đính kèm';
 
@@ -33,7 +32,7 @@ const fixFileNameEncoding = (str) => {
       return decoded;
     }
   } catch (error) {
-    // Nếu TextDecoder lỗi (fatal: true), thử dùng escape/unescape
+    // Nếu TextDecoder lỗi, thử dùng escape/unescape
     try {
       return decodeURIComponent(escape(str));
     } catch (e) {
@@ -44,9 +43,8 @@ const fixFileNameEncoding = (str) => {
   return str;
 };
 
-
 /**
- * MessageItem — Render nội dung 1 tin nhắn theo type
+ * MessageItem — Render nội dung 1 tin nhắn theo type (Text, File, Image, Link)
  */
 export default function MessageItem({ message, isMine }) {
   const [previewImage, setPreviewImage] = useState(null);
@@ -56,7 +54,7 @@ export default function MessageItem({ message, isMine }) {
   
   const imageUrlRef = useRef(null);
 
-  // Tự động tải ảnh qua Axios
+  // Tự động tải ảnh qua Axios (có kèm token) để giải mã AES
   useEffect(() => {
     if (message?.type === 'image' && message._id) {
       setLoadingImage(true);
@@ -79,7 +77,7 @@ export default function MessageItem({ message, isMine }) {
         });
     }
     
-    // Cleanup
+    // Cleanup URL object khi unmount hoặc đổi tin nhắn
     return () => {
       if (imageUrlRef.current) {
         URL.revokeObjectURL(imageUrlRef.current);
@@ -148,7 +146,7 @@ export default function MessageItem({ message, isMine }) {
         const url = window.URL.createObjectURL(new Blob([res.data]));
         const link = document.createElement('a');
         link.href = url;
-        link.setAttribute('download', displayFileName); // Sử dụng tên đã fix
+        link.setAttribute('download', displayFileName); // Tải về với tên đã fix font
         document.body.appendChild(link);
         link.click();
         link.remove();
@@ -269,7 +267,7 @@ export default function MessageItem({ message, isMine }) {
     );
   }
 
-  // Fallback
+  // Fallback (Trường hợp không xác định được type)
   return (
     <p className={`text-sm ${isMine ? 'text-black' : 'text-black'}`}>
       {message.content || '[Tin nhắn không hỗ trợ]'}

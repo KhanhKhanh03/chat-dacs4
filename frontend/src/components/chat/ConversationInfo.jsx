@@ -9,8 +9,70 @@ import { useChat } from '../../contexts/ChatContext';
 import { useAuth } from '../../contexts/AuthContext';
 import { useSocket } from '../../contexts/SocketContext';
 import chatApi from '../../api/chatApi';
+import axiosClient from '../../api/axiosClient'; // ⭐ Thêm import này để tải ảnh an toàn
 import ImagePreviewModal from './ImagePreviewModal';
 import dayjs from 'dayjs';
+
+// =========================================================
+// COMPONENT PHỤ: Tải ảnh an toàn qua API (kèm Token)
+// =========================================================
+const SafeImage = ({ messageId, fileName, onClick }) => {
+  const [src, setSrc] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const urlRef = useRef(null);
+
+  useEffect(() => {
+    let isMounted = true;
+    setLoading(true);
+    
+    // Gọi API lấy ảnh (kèm token) dưới dạng blob
+    axiosClient.get(`/chat/images/${messageId}`, { responseType: 'blob' })
+      .then((res) => {
+        if (!isMounted) return;
+        const url = URL.createObjectURL(res.data);
+        urlRef.current = url;
+        setSrc(url);
+      })
+      .catch((err) => {
+        if (err.response?.status !== 404) {
+          console.error('Lỗi tải ảnh trong ConversationInfo:', err);
+        }
+      })
+      .finally(() => {
+        if (isMounted) setLoading(false);
+      });
+
+    return () => {
+      isMounted = false;
+      if (urlRef.current) URL.revokeObjectURL(urlRef.current);
+    };
+  }, [messageId]);
+
+  if (loading) {
+    return (
+      <div className="w-full h-full bg-gray-200 animate-pulse flex items-center justify-center">
+        <Loader2 className="w-4 h-4 animate-spin text-gray-400" />
+      </div>
+    );
+  }
+  if (!src) {
+    return (
+      <div className="w-full h-full bg-gray-100 flex items-center justify-center text-xs text-gray-400">
+        <ImageIcon className="w-4 h-4" />
+      </div>
+    );
+  }
+
+  return (
+    <img 
+      src={src} 
+      alt={fileName} 
+      className="w-full h-full object-cover cursor-pointer hover:opacity-80 transition" 
+      onClick={() => onClick({ src, name: fileName })}
+    />
+  );
+};
+
 
 /**
  * ConversationInfo — Cột phải hiển thị thông tin conversation
@@ -93,7 +155,6 @@ export default function ConversationInfo({
 
   // ==================== GROUP ACTIONS ====================
   
-  // Ai cũng có quyền đổi avatar nhóm
   const handleChangeAvatar = async (e) => {
     const file = e.target.files?.[0];
     if (!file || !convId) return;
@@ -111,7 +172,6 @@ export default function ConversationInfo({
     }
   };
 
-  // Chỉ đổi tên nhóm với Project Group
   const handleRenameGroup = async () => {
     if (!newGroupName.trim()) {
       return antdMessage.error('Tên nhóm không được để trống');
@@ -145,7 +205,6 @@ export default function ConversationInfo({
     }
   };
 
-  // Chỉ người tạo nhóm (createdBy) và chỉ với Project Group mới được kick
   const handleKickMember = async (memberId) => {
     try {
       await chatApi.kickMember(convId, memberId);
@@ -196,6 +255,7 @@ export default function ConversationInfo({
       );
     }
 
+    // ⭐ SỬA LẠI PHẦN HIỂN THỊ ẢNH
     if (type === 'images') {
       return (
         <div className="grid grid-cols-3 gap-2 p-3">
@@ -203,9 +263,12 @@ export default function ConversationInfo({
             <div
               key={m._id}
               className="aspect-square rounded-lg overflow-hidden border border-gray-200 cursor-pointer hover:opacity-80 transition"
-              onClick={() => setPreviewImage({ src: getImageUrl(m.fileUrl), name: m.fileName })}
             >
-              <img src={getImageUrl(m.fileUrl)} alt={m.fileName} className="w-full h-full object-cover" />
+              <SafeImage 
+                messageId={m._id} 
+                fileName={m.fileName} 
+                onClick={(data) => setPreviewImage(data)} 
+              />
             </div>
           ))}
         </div>
@@ -302,12 +365,12 @@ export default function ConversationInfo({
             )}
           </div>
 
-          {/* Chấm xanh online (Chỉ chat 1-1) */}
+          {/* Chấm xanh online */}
           {!isGroup && !isCompany && (
             <span className={`absolute bottom-4 right-1 w-5 h-5 rounded-full border-2 border-white ${chatPartner.isOnline ? 'bg-green-500' : 'bg-gray-400'}`} />
           )}
 
-          {/* Nút đổi avatar group (Ai cũng đổi được) */}
+          {/* Nút đổi avatar group */}
           {(isGroup || isCompany) && (
             <div className="absolute inset-0 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity rounded-full bg-black/30 mb-3">
               <button
@@ -326,7 +389,7 @@ export default function ConversationInfo({
           <h3 className="font-bold text-lg text-black leading-tight text-center">
             {chatPartner.name || chatPartner.fullName || 'Người dùng'}
           </h3>
-          {/* Nút đổi tên nhóm (Chỉ Project Group) */}
+          {/* Nút đổi tên nhóm */}
           {isGroup && (
             <Tooltip title="Đổi tên nhóm">
               <button
@@ -426,7 +489,6 @@ export default function ConversationInfo({
             const isMe = uid === currentUser?._id;
             const isManagerMember = m.role === 'manager';
             
-            // Logic hiển thị nút Kick: Chỉ người tạo, là group dự án, không phải chính mình, không phải manager
             const canKick = isGroup && isCreator && !isMe && !isManagerMember;
 
             return (
@@ -474,7 +536,7 @@ export default function ConversationInfo({
           })}
         </div>
 
-        {/* Nút chuyển quyền (Chỉ manager hiện tại và là Project Group) */}
+        {/* Nút chuyển quyền */}
         {isGroup && isManager && (
           <button
             onClick={() => {

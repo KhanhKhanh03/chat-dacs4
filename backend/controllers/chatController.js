@@ -2,6 +2,7 @@ const chatService = require('../services/chatService');
 const chatOrderService = require('../services/chatOrderService');
 const uploadService = require('../services/uploadService');
 const cryptoService = require('../services/cryptoService');
+const aiService = require('../services/aiService'); // AI Service
 const Conversation = require('../models/Conversation');
 const Message = require('../models/Message');
 const User = require('../models/User');
@@ -82,8 +83,8 @@ exports.createGroup = async (req, res) => {
     if (!name || !name.trim()) {
       return res.status(400).json({ message: 'Group name is required' });
     }
-    if (!Array.isArray(memberIds) || memberIds.length === 0) {
-      return res.status(400).json({ message: 'At least 1 member is required' });
+    if (!Array.isArray(memberIds) || memberIds.length < 2) {
+      return res.status(400).json({ message: 'Cần ít nhất 2 thành viên khác (tổng 3 người)' });
     }
 
     const conv = await chatService.createGroupConversation(req.user._id, {
@@ -250,7 +251,7 @@ exports.getGroupMembers = async (req, res) => {
 };
 
 // ============================================================
-// 3. MESSAGES
+// 3. MESSAGES (REPLY, PIN, ENCRYPT)
 // ============================================================
 
 exports.getMessages = async (req, res) => {
@@ -270,7 +271,7 @@ exports.getMessages = async (req, res) => {
 
 exports.sendMessage = async (req, res) => {
   try {
-    let { type = 'text', content, linkPreview } = req.body;
+    let { type = 'text', content, linkPreview, replyTo } = req.body; 
     if (!content || !content.trim()) {
       return res.status(400).json({ message: 'Message content is required' });
     }
@@ -289,15 +290,20 @@ exports.sendMessage = async (req, res) => {
     }
 
     const message = await chatService.sendMessage(req.params.id, req.user._id, {
-      type, content, linkPreview,
+      type, content, linkPreview, replyTo, 
     });
 
     const populatedMessage = await Message.findById(message._id)
       .populate('senderId', 'fullName avatar role')
+      .populate({ path: 'replyTo', populate: { path: 'senderId', select: 'fullName' } }) 
       .lean();
 
     if (populatedMessage.type === 'text' || populatedMessage.type === 'link') {
       populatedMessage.content = cryptoService.decryptText(populatedMessage.content);
+    }
+    
+    if (populatedMessage.replyTo && populatedMessage.replyTo.content) {
+      populatedMessage.replyTo.content = cryptoService.decryptText(populatedMessage.replyTo.content);
     }
 
     if (req.io) {
@@ -334,15 +340,10 @@ exports.sendFileMessage = async (req, res) => {
     const mime = req.file.mimetype || 'application/octet-stream';
     const isImage = mime.startsWith('image/');
     
-    // Xử lý tên file tiếng Việt
     let originalName = req.file.originalname;
     try {
-      // Ép buộc decode từ latin1 sang utf8
       const decodedName = Buffer.from(req.file.originalname, 'latin1').toString('utf8');
-      // Nếu chuỗi decode ra không rỗng thì lấy luôn
-      if (decodedName) {
-        originalName = decodedName;
-      }
+      if (decodedName) originalName = decodedName;
     } catch (e) {
       console.error('Lỗi decode tên file:', e);
     }
@@ -445,19 +446,6 @@ exports.getImageFile = async (req, res) => {
       }
     }
 
-    if (!finalBuffer && message.fileUrl) {
-      const relativePath = message.fileUrl.replace('/uploads/', '');
-      const filePath = path.join(__dirname, '../uploads', relativePath);
-      
-      if (fs.existsSync(filePath)) {
-        let rawBuffer = fs.readFileSync(filePath);
-        if (cryptoService && cryptoService.decryptFile) {
-          try { rawBuffer = cryptoService.decryptFile(rawBuffer); } catch (e) { /* ignore */ }
-        }
-        finalBuffer = rawBuffer;
-      }
-    }
-
     if (finalBuffer) {
       res.setHeader('Content-Type', mimeType);
       res.setHeader('Cache-Control', 'private, max-age=3600');
@@ -506,25 +494,6 @@ exports.downloadFile = async (req, res) => {
       return res.send(finalBuffer);
     }
 
-    if (message.fileUrl) {
-      const relativePath = message.fileUrl.replace('/uploads/', '');
-      const filePath = path.join(__dirname, '../uploads', relativePath);
-      if (!fs.existsSync(filePath)) {
-        return res.status(404).json({ message: 'File not found on server' });
-      }
-      const encryptedBuffer = fs.readFileSync(filePath);
-      let finalBuffer = encryptedBuffer;
-      if (cryptoService && cryptoService.decryptFile) {
-        finalBuffer = cryptoService.decryptFile(encryptedBuffer);
-      }
-      res.setHeader('Content-Type', message.mimeType || 'application/octet-stream');
-      res.setHeader(
-        'Content-Disposition',
-        `attachment; filename="${encodeURIComponent(message.fileName)}"`
-      );
-      return res.send(finalBuffer);
-    }
-
     return res.status(404).json({ message: 'File not found' });
   } catch (err) {
     console.error('downloadFile error:', err);
@@ -536,26 +505,20 @@ exports.revokeMessage = async (req, res) => {
   try {
     const { messageId } = req.params;
     
-    // 1. Gọi service để xóa khỏi DB và lấy về ID cuộc trò chuyện
     const { conversationId } = await chatService.revokeMessage(messageId, req.user._id);
 
     if (req.io) {
-      // 2. Phát sự kiện thu hồi cho phòng chat (xóa khỏi màn hình của mọi người)
       req.io.to(conversationId.toString()).emit('message:revoked', {
         messageId: messageId,
         conversationId: conversationId,
       });
 
-      // 3. Cập nhật lại tin nhắn cuối cùng (lastMessage) trong danh sách chat (Sidebar)
       const conv = await Conversation.findById(conversationId).select('members').lean();
-      
-      // Tìm tin nhắn mới nhất còn lại trong DB để cập nhật lại
       const latestMessage = await Message.findOne({ conversationId })
         .sort({ createdAt: -1 })
         .populate('senderId', 'fullName avatar')
         .lean();
 
-      // Nếu tin nhắn mới nhất là text/link thì giải mã
       if (latestMessage && (latestMessage.type === 'text' || latestMessage.type === 'link') && latestMessage.content) {
         latestMessage.content = cryptoService.decryptText(latestMessage.content);
       }
@@ -701,6 +664,152 @@ exports.globalSearch = async (req, res) => {
     res.json(result);
   } catch (err) {
     console.error('globalSearch error:', err);
+    res.status(500).json({ message: err.message });
+  }
+};
+
+// ============================================================
+// 6. GHIM TIN NHẮN
+// ============================================================
+
+exports.pinMessage = async (req, res) => {
+  try {
+    const { messageId } = req.params;
+    const message = await Message.findById(messageId);
+    if (!message) return res.status(404).json({ message: 'Message not found' });
+    
+    const conv = await Conversation.findById(message.conversationId);
+    if (!conv || !conv.hasMember(req.user._id)) {
+      return res.status(403).json({ message: 'Bạn không có quyền' });
+    }
+    
+    message.isPinned = true;
+    message.pinnedBy = req.user._id;
+    message.pinnedAt = new Date();
+    await message.save();
+    
+    if (req.io) {
+      req.io.to(message.conversationId.toString()).emit('message:pinned', {
+        messageId: message._id,
+        conversationId: message.conversationId,
+        isPinned: true,
+      });
+    }
+    res.json({ success: true, message });
+  } catch (err) {
+    console.error('pinMessage error:', err);
+    res.status(400).json({ message: err.message });
+  }
+};
+
+exports.unpinMessage = async (req, res) => {
+  try {
+    const { messageId } = req.params;
+    const message = await Message.findById(messageId);
+    if (!message) return res.status(404).json({ message: 'Message not found' });
+    
+    message.isPinned = false;
+    message.pinnedBy = null;
+    message.pinnedAt = null;
+    await message.save();
+    
+    if (req.io) {
+      req.io.to(message.conversationId.toString()).emit('message:pinned', {
+        messageId: message._id,
+        conversationId: message.conversationId,
+        isPinned: false,
+      });
+    }
+    res.json({ success: true });
+  } catch (err) {
+    console.error('unpinMessage error:', err);
+    res.status(400).json({ message: err.message });
+  }
+};
+
+exports.getPinnedMessages = async (req, res) => {
+  try {
+    const { id: conversationId } = req.params;
+    const messages = await Message.find({ conversationId, isPinned: true, deleted: false })
+      .populate('senderId', 'fullName avatar')
+      .sort({ pinnedAt: -1 })
+      .lean();
+      
+    const decrypted = messages.map(m => ({
+      ...m,
+      content: m.content ? cryptoService.decryptText(m.content) : ''
+    }));
+      
+    res.json(decrypted);
+  } catch (err) {
+    console.error('getPinnedMessages error:', err);
+    res.status(400).json({ message: err.message });
+  }
+};
+
+// ============================================================
+// 7. AI TÓM TẮT & TÌM KIẾM THÔNG MINH
+// ============================================================
+
+exports.summarizeUnread = async (req, res) => {
+  try {
+    const { id: conversationId } = req.params;
+    const conv = await Conversation.findById(conversationId);
+    if (!conv) return res.status(404).json({ message: 'Not found' });
+
+    const member = conv.getMember(req.user._id);
+    const lastReadAt = member?.lastReadAt || new Date(0);
+
+    // Lấy 50 tin nhắn chưa đọc gần nhất
+    const unread = await Message.find({
+      conversationId,
+      senderId: { $ne: req.user._id },
+      createdAt: { $gt: lastReadAt },
+      deleted: false,
+    })
+      .sort({ createdAt: -1 })
+      .limit(50)
+      .populate('senderId', 'fullName')
+      .lean();
+
+    if (unread.length === 0) {
+      return res.json({ summary: 'Bạn đã đọc hết tin nhắn rồi, không có gì để tóm tắt!' });
+    }
+
+    const decrypted = unread.map(m => ({
+      ...m,
+      content: m.content ? cryptoService.decryptText(m.content) : ''
+    }));
+
+    const summary = await aiService.summarizeMessages(decrypted);
+    res.json({ summary, count: unread.length });
+  } catch (err) {
+    console.error('summarizeUnread error:', err);
+    res.status(500).json({ message: err.message || 'Lỗi khi tóm tắt tin nhắn' });
+  }
+};
+
+exports.smartSearch = async (req, res) => {
+  try {
+    const { q } = req.query;
+    if (!q || !q.trim()) return res.json({ answer: 'Vui lòng nhập câu hỏi' });
+
+    // Lấy 100 tin nhắn gần nhất để AI đọc
+    const messages = await Message.find({ conversationId: req.params.id, deleted: false })
+      .sort({ createdAt: -1 })
+      .limit(100)
+      .populate('senderId', 'fullName')
+      .lean();
+
+    const decrypted = messages.map(m => ({
+      ...m,
+      content: m.content ? cryptoService.decryptText(m.content) : ''
+    }));
+
+    const answer = await aiService.searchWithAI(decrypted, q);
+    res.json({ answer });
+  } catch (err) {
+    console.error('smartSearch error:', err);
     res.status(500).json({ message: err.message });
   }
 };

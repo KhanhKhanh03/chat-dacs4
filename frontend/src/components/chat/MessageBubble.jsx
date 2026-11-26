@@ -1,6 +1,6 @@
 import { useState } from 'react';
-import { Dropdown, message as antdMessage } from 'antd';
-import { MoreVertical, Trash2, Check, CheckCheck } from 'lucide-react';
+import { Dropdown, message as antdMessage, Tooltip } from 'antd';
+import { MoreVertical, Trash2, Check, CheckCheck, Reply, Pin, PinOff, FileText, Image as ImageIcon } from 'lucide-react';
 import dayjs from 'dayjs';
 import { useAuth } from '../../contexts/AuthContext';
 import chatApi from '../../api/chatApi';
@@ -10,8 +10,10 @@ export default function MessageBubble({
   message, 
   isMine, 
   showAvatar, 
-  isHighlighted,  // Prop mới: Đang được chọn trong thanh tìm kiếm
-  isSearchMatch   // Prop mới: Có chứa từ khóa tìm kiếm
+  isHighlighted,  // Prop: Đang được chọn trong thanh tìm kiếm
+  isSearchMatch,  // Prop: Có chứa từ khóa tìm kiếm
+  onReply,        // Prop: Hàm gọi khi bấm Trả lời
+  onPinUpdate     // Prop: Hàm gọi để load lại danh sách ghim sau khi Pin/Unpin
 }) {
   const { user: currentUser } = useAuth();
   const [isHovered, setIsHovered] = useState(false);
@@ -30,14 +32,46 @@ export default function MessageBubble({
     }
   };
 
+  const handlePinToggle = async () => {
+    try {
+      if (message.isPinned) {
+        await chatApi.unpinMessage(message._id);
+        antdMessage.success('Đã bỏ ghim tin nhắn');
+      } else {
+        await chatApi.pinMessage(message._id);
+        antdMessage.success('Đã ghim tin nhắn');
+      }
+      if (onPinUpdate) onPinUpdate(); // Callback báo cho ChatWindow load lại list ghim
+    } catch (err) {
+      antdMessage.error('Thao tác thất bại');
+    }
+  };
+
+  // Cấu hình Menu 3 chấm
   const menuItems = [
     {
+      key: 'reply',
+      label: <span className="font-semibold">Trả lời</span>,
+      icon: <Reply className="w-4 h-4" />,
+      onClick: () => onReply && onReply(),
+    },
+    {
+      key: 'pin',
+      label: <span className="font-semibold">{message.isPinned ? 'Bỏ ghim' : 'Ghim tin nhắn'}</span>,
+      icon: message.isPinned ? <PinOff className="w-4 h-4" /> : <Pin className="w-4 h-4" />,
+      onClick: handlePinToggle,
+    },
+  ];
+
+  // Chỉ thêm nút Thu hồi nếu có quyền
+  if (canRevoke) {
+    menuItems.push({
       key: 'revoke',
       label: <span className="text-red-500 font-bold">Thu hồi</span>,
       icon: <Trash2 className="w-4 h-4 text-red-500" />,
       onClick: handleRevoke,
-    },
-  ];
+    });
+  }
 
   // Hàm xử lý URL ảnh cho avatar người gửi
   const getImageUrl = (url) => {
@@ -76,6 +110,14 @@ export default function MessageBubble({
       : 'bg-yellow-200 text-black border border-yellow-300 rounded-2xl';
   }
 
+  // Hàm lấy nội dung hiển thị của tin nhắn được Reply
+  const getReplyPreviewText = (replyMsg) => {
+    if (!replyMsg) return '';
+    if (replyMsg.type === 'file') return `📎 ${replyMsg.fileName || 'File đính kèm'}`;
+    if (replyMsg.type === 'image') return '🖼️ Hình ảnh';
+    return replyMsg.content || 'Tin nhắn';
+  };
+
   return (
     <div 
       className={`flex ${isMine ? 'justify-end' : 'justify-start'} mb-3 group`}
@@ -110,10 +152,10 @@ export default function MessageBubble({
           )}
           
           <div className="flex items-center gap-2">
-            {/* Nút Menu Thu hồi (chỉ hiện khi hover) */}
-            {canRevoke && isHovered && (
-              <Dropdown menu={{ items: menuItems }} trigger={['click']} placement="bottomRight">
-                <button className="p-1 rounded-full hover:bg-gray-200 text-gray-400 transition">
+            {/* Nút Menu 3 chấm (chỉ hiện khi hover) */}
+            {isHovered && (
+              <Dropdown menu={{ items: menuItems }} trigger={['click']} placement={isMine ? "bottomLeft" : "bottomRight"}>
+                <button className="p-1.5 rounded-full hover:bg-gray-200 text-gray-400 transition bg-white/50 shadow-sm opacity-0 group-hover:opacity-100">
                   <MoreVertical className="w-4 h-4" />
                 </button>
               </Dropdown>
@@ -121,6 +163,29 @@ export default function MessageBubble({
 
             {/* BONG BÓNG CHAT */}
             <div className={`px-4 py-2.5 text-[14px] leading-relaxed break-words shadow-sm font-medium ${bubbleClass}`}>
+              
+              {/* Khung trích dẫn tin nhắn được Reply */}
+              {message.replyTo && (
+                <div className={`mb-2 p-2 rounded-lg text-xs border-l-4 ${isMine ? 'bg-black/10 border-black/30 text-black/80' : 'bg-gray-100 border-gray-400 text-gray-600'}`}>
+                  <p className="font-bold flex items-center gap-1 mb-0.5">
+                    <Reply className="w-3 h-3" />
+                    {message.replyTo.senderId?.fullName || 'Ai đó'}
+                  </p>
+                  <p className="truncate opacity-90 flex items-center gap-1">
+                    {message.replyTo.type === 'file' && <FileText className="w-3 h-3" />}
+                    {message.replyTo.type === 'image' && <ImageIcon className="w-3 h-3" />}
+                    {getReplyPreviewText(message.replyTo)}
+                  </p>
+                </div>
+              )}
+
+              {/* Icon Ghim nhỏ (nếu tin nhắn được ghim) */}
+              {message.isPinned && (
+                <div className={`flex items-center gap-1 text-[10px] mb-1 font-bold ${isMine ? 'text-yellow-900' : 'text-yellow-600'}`}>
+                  <Pin className="w-3 h-3" /> Đã ghim
+                </div>
+              )}
+
               <MessageItem message={message} isMine={isMine} />
             </div>
           </div>

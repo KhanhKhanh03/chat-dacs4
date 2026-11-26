@@ -27,12 +27,10 @@ const messageSchema = new mongoose.Schema(
     // ==================== NỘI DUNG (ĐÃ MÃ HÓA) ====================
     content: {
       type: String,
-      // Không dùng trim ở đây vì có thể làm hỏng chuỗi mã hóa
       default: '',
     },
 
     // ==================== CHỮ KÝ BẢO MẬT ====================
-    // Lưu mã SHA-256 của nội dung gốc (hoặc thông tin file) để kiểm tra toàn vẹn
     signature: {
       type: String,
       default: null,
@@ -96,6 +94,22 @@ const messageSchema = new mongoose.Schema(
       ref: 'Message',
       default: null,
     },
+
+    // ⭐ ==================== GHIM TIN NHẮN (MỚI) ====================
+    isPinned: {
+      type: Boolean,
+      default: false,
+      index: true, // Thêm index để query danh sách tin ghim nhanh hơn
+    },
+    pinnedBy: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'User',
+      default: null,
+    },
+    pinnedAt: {
+      type: Date,
+      default: null,
+    },
   },
   {
     timestamps: true,
@@ -105,11 +119,8 @@ const messageSchema = new mongoose.Schema(
 );
 
 // ==================== INDEX ====================
-// Load tin nhắn theo conversation, sort mới nhất trước
 messageSchema.index({ conversationId: 1, createdAt: -1 });
-// Đếm tin chưa đọc (theo sender + thời gian)
 messageSchema.index({ conversationId: 1, senderId: 1, createdAt: -1 });
-// Tìm kiếm theo nội dung (dành cho tin nhắn cũ chưa mã hóa)
 messageSchema.index({ content: 'text' });
 
 // ==================== VIRTUALS ====================
@@ -166,7 +177,6 @@ messageSchema.statics.getMediaByType = async function (conversationId, type) {
 messageSchema.pre('save', function () {
   if (this.deleted) {
     // Nếu tin nhắn bị xóa/thu hồi, có thể xóa nội dung nhạy cảm (tùy chọn)
-    // Ở đây giữ nguyên content để hiển thị thông báo "đã thu hồi" hoặc để lại vết
   }
 });
 

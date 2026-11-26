@@ -117,6 +117,12 @@ conversationSchema.index({ type: 1, department: 1 });
 // Query group của 1 user
 conversationSchema.index({ type: 1, 'members.user': 1 });
 
+// ⭐ MỚI: Đảm bảo mỗi department chỉ có duy nhất 1 conversation (Chống trùng lặp)
+conversationSchema.index(
+  { department: 1 }, 
+  { unique: true, partialFilterExpression: { type: 'company' } }
+);
+
 // ==================== VIRTUALS ====================
 // Trả về mảng ObjectId thành viên (tương thích code cũ dùng conversation.members)
 conversationSchema.virtual('memberIds').get(function () {
@@ -225,24 +231,24 @@ conversationSchema.statics.findOrCreatePrivate = async function (userId1, userId
   return conversation;
 };
 
-// Tìm hoặc tạo conversation department
+// ⭐ SỬA LẠI: Tìm hoặc tạo conversation department (Chống trùng lặp bằng findOneAndUpdate + upsert)
 conversationSchema.statics.findOrCreateDepartment = async function (departmentId, departmentName) {
-  let conversation = await this.findOne({
-    type: 'company',
-    department: departmentId,
-  });
-
-  if (!conversation) {
-    conversation = await this.create({
-      type: 'company',
-      name: departmentName || 'Department',
-      department: departmentId,
-      members: [], // members sẽ được thêm động khi user login
-      createdBy: null,
-    });
-  }
-
-  return conversation;
+  return await this.findOneAndUpdate(
+    { type: 'company', department: departmentId },
+    {
+      $setOnInsert: {
+        type: 'company',
+        name: departmentName || 'Department',
+        department: departmentId,
+        members: [], // members sẽ được thêm động khi user login
+        createdBy: null,
+      }
+    },
+    { 
+      upsert: true, // Nếu chưa có thì tự tạo
+      new: true     // Trả về bản ghi mới nhất sau khi tạo/cập nhật
+    }
+  );
 };
 
 // ==================== MIDDLEWARE ====================

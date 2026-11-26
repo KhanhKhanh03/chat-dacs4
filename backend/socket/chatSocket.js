@@ -183,15 +183,19 @@ function initChatSocket(server) {
 
     // ---------- TYPING INDICATOR ----------
     socket.on('typing:start', ({ conversationId }) => {
-      if (!conversationId) return;
-
-      socket.to(conversationId).emit('typing', {
-        conversationId,
-        userId,
-        fullName: socket.user.fullName,
-        isTyping: true,
-      });
-    });
+  if (!conversationId) return;
+  
+  // Đảm bảo socket đã join room
+  socket.join(conversationId);
+  
+  // Gửi cho người khác
+  socket.to(conversationId).emit('typing', {
+    conversationId,
+    userId: socket.userId,
+    fullName: socket.user.fullName,
+    isTyping: true,
+  });
+});
 
     socket.on('typing:stop', ({ conversationId }) => {
       if (!conversationId) return;

@@ -7,4 +7,9 @@ export default defineConfig({
     react(),
     tailwindcss(),
   ],
+  server: {
+    host: 'localhost', // ⭐ Cho phép máy khác trong mạng LAN truy cập
+    port: 5173,
+    strictPort: true, // Giữ nguyên cổng 5173
+  }
 })

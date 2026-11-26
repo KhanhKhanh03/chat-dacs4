@@ -28,7 +28,6 @@ export default function ChatSidebar({
     (conv) => {
       if (!conv) return null;
       
-      // 1. Nếu là Group hoặc Phòng ban
       if (conv.type === 'group' || conv.type === 'company') {
         return {
           name: conv.name || 'Group',
@@ -42,8 +41,6 @@ export default function ChatSidebar({
         };
       }
 
-      // 2. Nếu là Chat 1-1
-      // ⭐ ƯU TIÊN LẤY TỪ BACKEND (otherUser) VÌ ĐÃ CÓ SẴN ROLE
       if (conv.otherUser) {
         return {
           _id: conv.otherUser._id,
@@ -56,7 +53,6 @@ export default function ChatSidebar({
         };
       }
 
-      // 3. Fallback: Nếu Backend chưa kịp trả về otherUser, ta tự tìm trong members
       const members = conv.members || [];
       const partnerMember = members.find((m) => {
         const id = m.user?._id || m.user || m._id;
@@ -97,6 +93,19 @@ export default function ChatSidebar({
   const filteredConversations = useMemo(() => {
     let list = [...conversations];
 
+    // ⭐ CHỐNG TRÙNG LẶP CỰC MẠNH TẠI FRONTEND
+    const uniqueMap = new Map();
+    list.forEach((conv) => {
+      const key = (conv.type === 'company' && conv.department) 
+        ? `dept_${conv.department._id || conv.department}` 
+        : conv._id;
+      
+      if (!uniqueMap.has(key)) {
+        uniqueMap.set(key, conv);
+      }
+    });
+    list = Array.from(uniqueMap.values());
+
     // 1. Filter theo tab
     if (filterType === 'unread') {
       list = list.filter((c) => (unreadCounts[c._id] || c.unreadCount || 0) > 0);
@@ -118,49 +127,38 @@ export default function ChatSidebar({
       });
     }
 
-    // 3. Phân loại và Sắp xếp
+    // 3. Sắp xếp
     
-    // Nhóm 1: Phòng ban
-    const departmentConvs = list.filter((c) => c.type === 'company');
-    
-    // Nhóm 2: Manager chưa chat
-    const managerConvs = list.filter((c) => {
-      if (c.type !== 'private' || c.lastMessage) return false;
-      const p = getChatPartner(c);
-      return p?.role === 'manager';
-    }).sort((a, b) => {
+    // Nhóm 1: Đã có tin nhắn (Mới nhất lên đầu) - Bao gồm cả Phòng ban
+    const chattedConvs = list.filter((c) => !!c.lastMessage)
+      .sort((a, b) => new Date(b.lastMessageAt || 0) - new Date(a.lastMessageAt || 0));
+
+    // Nhóm 2: Chưa chat (Mặc định)
+    const defaultConvs = list.filter((c) => !c.lastMessage);
+
+    // Sắp xếp nhóm chưa chat:
+    // Ưu tiên 1: Phòng ban (company)
+    // Ưu tiên 2: Manager
+    // Ưu tiên 3: Các user khác / Group (theo tên A-Z)
+    defaultConvs.sort((a, b) => {
       const pa = getChatPartner(a);
       const pb = getChatPartner(b);
+
+      // 1. Ưu tiên Phòng ban
+      if (a.type === 'company' && b.type !== 'company') return -1;
+      if (a.type !== 'company' && b.type === 'company') return 1;
+
+      // 2. Ưu tiên Manager
+      if (pa?.role === 'manager' && pb?.role !== 'manager') return -1;
+      if (pa?.role !== 'manager' && pb?.role === 'manager') return 1;
+
+      // 3. Xếp theo tên A-Z
       return (pa?.fullName || '').localeCompare(pb?.fullName || '');
     });
 
-    // Nhóm 3: Các chat đã có tin nhắn (Bao gồm cả Manager nếu đã chat)
-    const chattedConvs = list.filter((c) => {
-      if (!c.lastMessage) return false;
-      return true;
-    }).sort((a, b) => new Date(b.lastMessageAt || 0) - new Date(a.lastMessageAt || 0));
-
-    // Nhóm 4: Group chưa chat
-    const groupDefault = list.filter((c) => c.type === 'group' && !c.lastMessage);
-
-    // Nhóm 5: User mặc định (Employee/Admin) chưa chat
-    const defaultConvs = list.filter((c) => {
-      if (c.lastMessage) return false;
-      if (c.type === 'group' || c.type === 'company') return false;
-      const p = getChatPartner(c);
-      return p?.role !== 'manager'; // Loại Manager ra vì đã nằm ở nhóm 2
-    }).sort((a, b) => {
-      const pa = getChatPartner(a);
-      const pb = getChatPartner(b);
-      return (pa?.fullName || '').localeCompare(pb?.fullName || '');
-    });
-
-    // Ghép lại theo đúng thứ tự
+    // Ghép lại: Các chat đã có tin nhắn lên đầu, sau đó đến các chat mặc định (Phòng ban -> Manager -> Khác)
     return [
-      ...departmentConvs,
-      ...managerConvs,
       ...chattedConvs,
-      ...groupDefault,
       ...defaultConvs,
     ];
   }, [conversations, filterType, unreadCounts, searchText, getChatPartner]);
@@ -206,7 +204,6 @@ export default function ChatSidebar({
             : 'hover:bg-brand-gray border-transparent'
         }`}
       >
-        {/* Avatar */}
         <div className="relative flex-shrink-0">
           {partner?.avatar ? (
             <img
@@ -232,7 +229,6 @@ export default function ChatSidebar({
               }`}
             />
           )}
-          {/* Icon Admin / Manager */}
           {isAdmin && (
             <span className="absolute -top-1 -left-1 bg-black text-brand-mint rounded-full p-0.5">
               <Shield className="w-3 h-3" />
@@ -245,7 +241,6 @@ export default function ChatSidebar({
           )}
         </div>
 
-        {/* Content */}
         <div className="flex-1 min-w-0">
           <div className="flex justify-between items-center mb-1">
             <span className="font-bold text-sm text-black truncate">
@@ -265,7 +260,6 @@ export default function ChatSidebar({
           </p>
         </div>
 
-        {/* Unread badge */}
         {unread > 0 && (
           <div className="flex-shrink-0 w-5 h-5 rounded-full bg-black text-brand-mint text-[10px] flex items-center justify-center font-bold">
             {unread > 99 ? '99+' : unread}
@@ -278,7 +272,6 @@ export default function ChatSidebar({
   // ==================== RENDER ====================
   return (
     <div className="w-80 border-r border-gray-200 flex flex-col flex-shrink-0 bg-white h-full relative">
-      {/* Search + Filter */}
       <div className="p-3 border-b border-gray-100">
         <div className="relative mb-3">
           <Search className="absolute left-3 top-2.5 text-gray-400 w-4 h-4" />
@@ -312,7 +305,6 @@ export default function ChatSidebar({
         </div>
       </div>
 
-      {/* List */}
       <div className="flex-1 overflow-y-auto custom-scrollbar">
         {loadingConversations ? (
           <div className="flex justify-center py-8">
@@ -329,7 +321,6 @@ export default function ChatSidebar({
         )}
       </div>
 
-      {/* Nút Chat với Admin */}
       <div className="p-4 border-t border-gray-100 bg-white">
         <button
           onClick={() => setIsAdminModalOpen(true)}
@@ -339,13 +330,12 @@ export default function ChatSidebar({
         </button>
       </div>
 
-      {/* Modal chọn Admin */}
       <Modal
         title={<div className="text-lg font-bold">Chọn Admin để liên hệ</div>}
         open={isAdminModalOpen}
         onCancel={() => setIsAdminModalOpen(false)}
         footer={null}
-        destroyOnHidden // Đã sửa từ destroyOnClose thành destroyOnHidden để hết cảnh báo
+        destroyOnHidden 
         centered
       >
         <div className="mt-4 flex flex-col gap-2 max-h-80 overflow-y-auto custom-scrollbar">
