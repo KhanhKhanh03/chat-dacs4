@@ -9,6 +9,7 @@ import dayjs from 'dayjs';
 import { documentApi } from '../api/documentApi';
 import { useAuth } from '../contexts/AuthContext';
 import axiosClient from '../api/axiosClient';
+import { Popconfirm } from 'antd'; 
 const getFileInfo = (type) => {
   const config = {
     pdf: { icon: FileText, color: 'text-red-500', bg: 'bg-red-50', label: 'PDF' },
@@ -103,7 +104,7 @@ export default function DocumentPage() {
       // Nếu trùng, hiện Popup xác nhận
       Modal.confirm({
         title: 'File Already Exists',
-        content: `File "${currentFileName}" đã tồn tại trong thư mục "${targetFolder}". Bạn có muốn tạo phiên bản mới (Version mới) cho file này không? (Bản cũ vẫn được lưu lại).`,
+        content: `File "${currentFileName}" already exists in the "${targetFolder}" folder. Would you like to upload a new version? The previous version will be kept.`,
         okText: 'Yes, create new version',
         cancelText: 'Cancel',
         okButtonProps: { className: 'bg-[#285C43] text-white' },
@@ -154,14 +155,14 @@ export default function DocumentPage() {
     } catch (error) {}
   };
 
-  const handleDeletePermanent = async (e, id) => {
-    e.stopPropagation();
-    if (window.confirm('Are you sure you want to permanently delete this file?')) {
-      try {
-        await documentApi.deletePermanent(id);
-        messageApi.success('Deleted permanently');
-        fetchFiles();
-      } catch (error) {}
+    const handleDeletePermanent = async (e, id) => {
+    if (e) e.stopPropagation();
+    try {
+      await documentApi.deletePermanent(id);
+      messageApi.success('Deleted permanently');
+      fetchFiles();
+    } catch (error) {
+      messageApi.error('Delete failed');
     }
   };
 
@@ -245,6 +246,7 @@ export default function DocumentPage() {
     { key: 'starred', label: 'Starred', icon: Star },
     { key: 'trash', label: 'Trash', icon: Trash2 },
   ];
+  const activeTabTitle = SIDEBAR_ITEMS.find(item => item.key === activeTab)?.label || 'Documents';
 
   return (
     <div className="h-full min-h-0 w-full overflow-hidden bg-[#F5F7F6] flex">
@@ -287,7 +289,7 @@ export default function DocumentPage() {
         {/* Header */}
         <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4 mb-8">
           <div>
-            <h1 className="text-[27px] leading-tight font-bold tracking-tight text-[#20352A] capitalize">{activeTab === 'my' ? 'My Documents' : activeTab}</h1>
+            <h1 className="text-[27px] leading-tight font-bold tracking-tight text-[#20352A]">{activeTabTitle}</h1>
             <p className="text-[#758078] text-sm mt-2">Manage your files and folders securely.</p>
           </div>
           {activeTab !== 'trash' && (
@@ -420,8 +422,20 @@ export default function DocumentPage() {
                           {canDelete && (
                             activeTab === 'trash' ? (
                               <>
-                                <button onClick={(e) => handleTrash(e, file._id)} className="p-1.5 rounded-md hover:bg-green-100 text-green-600"><RotateCcw size={14}/></button>
-                                <button onClick={(e) => handleDeletePermanent(e, file._id)} className="p-1.5 rounded-md hover:bg-red-100 text-red-600"><Trash2 size={14}/></button>
+                                <button onClick={(e) => handleTrash(e, file._id)} title="Restore file" className="p-1.5 rounded-md hover:bg-green-100 text-green-600"><RotateCcw size={14}/></button>
+                                <Popconfirm 
+  title="Delete permanently?" 
+  description="This action cannot be undone."
+  onConfirm={(e) => handleDeletePermanent(e, file._id)}
+  okText="Delete"
+  cancelText="Cancel"
+  okButtonProps={{ danger: true }}
+  onCancel={(e) => e.stopPropagation()}
+>
+  <button onClick={(e) => e.stopPropagation()} className="p-1.5 rounded-md hover:bg-red-100 text-red-600">
+    <Trash2 size={14}/>
+  </button>
+</Popconfirm>
                               </>
                             ) : (
                               <button onClick={(e) => handleTrash(e, file._id)} className="p-1.5 rounded-md hover:bg-red-100 text-red-600"><Trash2 size={14}/></button>
@@ -475,8 +489,20 @@ export default function DocumentPage() {
                           {canDelete && (
                             activeTab === 'trash' ? (
                               <>
-                                <button onClick={(e) => handleTrash(e, file._id)} className="p-2 rounded-lg hover:bg-green-100 text-green-600"><RotateCcw size={16}/></button>
-                                <button onClick={(e) => handleDeletePermanent(e, file._id)} className="p-2 rounded-lg hover:bg-red-100 text-red-600"><Trash2 size={16}/></button>
+                                <button onClick={(e) => handleTrash(e, file._id)} title="Restore file" className="p-2 rounded-lg hover:bg-green-100 text-green-600"><RotateCcw size={16}/></button>
+                                <Popconfirm 
+  title="Delete permanently?" 
+  description="This action cannot be undone."
+  onConfirm={(e) => handleDeletePermanent(e, file._id)}
+  okText="Delete"
+  cancelText="Cancel"
+  okButtonProps={{ danger: true }}
+  onCancel={(e) => e.stopPropagation()}
+>
+  <button onClick={(e) => e.stopPropagation()} className="p-2 rounded-lg hover:bg-red-100 text-red-600">
+    <Trash2 size={16}/>
+  </button>
+</Popconfirm>
                               </>
                             ) : (
                               <button onClick={(e) => handleTrash(e, file._id)} className="p-2 rounded-lg hover:bg-red-100 text-red-600"><Trash2 size={16}/></button>
@@ -551,7 +577,7 @@ export default function DocumentPage() {
                         </div>
                         
                         <div className="flex items-center gap-2 text-gray-500">
-                          <span>{dayjs(v.updatedAt).format('DD/MM/YYYY')}</span>
+                          <span>{dayjs(v.updatedAt).format('MMM DD, YYYY')}</span>
                           <Download size={14} className="text-blue-500 opacity-0 group-hover:opacity-100 transition-opacity"/>
                         </div>
                       </div>
