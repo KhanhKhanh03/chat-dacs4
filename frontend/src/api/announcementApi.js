@@ -10,10 +10,12 @@ export const announcementApi = {
     formData.append('type', data.type);
     formData.append('department', data.department);
     formData.append('pinned', data.pinned);
-    if (data.scheduledAt) formData.append('scheduledAt', data.scheduledAt);
-    
-    data.attachments.forEach(file => formData.append('attachments', file));
-    
+
+    // ⭐ Chỉ append attachments NẾU có (tránh lỗi undefined.forEach)
+    if (Array.isArray(data.attachments) && data.attachments.length > 0) {
+      data.attachments.forEach(file => formData.append('attachments', file));
+    }
+
     return axiosClient.post('/announcements', formData, {
       headers: { 'Content-Type': 'multipart/form-data' }
     });

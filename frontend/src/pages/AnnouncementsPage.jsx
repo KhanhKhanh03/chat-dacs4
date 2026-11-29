@@ -1,12 +1,13 @@
 import { useMemo, useState, useEffect } from 'react';
 import { 
   Card, Button, Input, Tag, Modal, Select, DatePicker, Empty, 
-  message, Upload, Spin, Form, Switch, Badge, Avatar, Divider ,Popconfirm
+  message, Spin, Form, Switch, Avatar, Popconfirm
 } from 'antd';
 import { 
   Search, Plus, CalendarDays, UserRound, Users, Megaphone, 
-  AlertTriangle, CheckCircle2, EyeOff, Pin, X, FileText, 
-  Filter, Building2, Clock3, UploadCloud, Inbox, Check,Trash2
+  AlertTriangle, CheckCircle2, EyeOff, Pin, X, 
+  Filter, Building2, Clock3, Inbox, Check, Trash2,
+  ShieldAlert, FileText as FileTextIcon
 } from 'lucide-react';
 import dayjs from 'dayjs';
 import { announcementApi } from '../api/announcementApi';
@@ -15,10 +16,10 @@ import { useAuth } from '../contexts/AuthContext';
 const { TextArea } = Input;
 
 const TYPE_CONFIG = {
-  important: { label: 'Important', color: 'bg-emerald-50 text-emerald-700 border-emerald-200', dot: 'bg-emerald-500', icon: AlertTriangle },
-  urgent: { label: 'Urgent', color: 'bg-red-50 text-red-700 border-red-200', dot: 'bg-red-500', icon: AlertTriangle },
-  event: { label: 'Event', color: 'bg-blue-50 text-blue-700 border-blue-200', dot: 'bg-blue-500', icon: CalendarDays },
-  general: { label: 'General', color: 'bg-gray-100 text-gray-700 border-gray-200', dot: 'bg-gray-400', icon: Megaphone },
+  important: { label: 'Important', color: 'bg-emerald-50 text-emerald-700 border-emerald-200', dot: 'bg-emerald-500', icon: AlertTriangle, accent: '#059669' },
+  urgent: { label: 'Urgent', color: 'bg-red-50 text-red-700 border-red-200', dot: 'bg-red-500', icon: AlertTriangle, accent: '#dc2626' },
+  event: { label: 'Event', color: 'bg-blue-50 text-blue-700 border-blue-200', dot: 'bg-blue-500', icon: CalendarDays, accent: '#2563eb' },
+  general: { label: 'General', color: 'bg-gray-100 text-gray-700 border-gray-200', dot: 'bg-gray-400', icon: Megaphone, accent: '#6b7280' },
 };
 
 const DEPARTMENTS = ['All Departments', 'IT', 'HR', 'Design', 'Marketing', 'Finance'];
@@ -30,7 +31,7 @@ export default function CompanyAnnouncementPage() {
   
   // States cho Bộ lọc
   const [searchText, setSearchText] = useState('');
-  const [activeFilter, setActiveFilter] = useState('all'); // all, unread, read
+  const [activeFilter, setActiveFilter] = useState('all');
   const [departmentFilter, setDepartmentFilter] = useState('all');
   const [typeFilter, setTypeFilter] = useState('all');
   const [dateFilter, setDateFilter] = useState(null);
@@ -38,7 +39,6 @@ export default function CompanyAnnouncementPage() {
   // States cho Modal
   const [selectedAnnouncement, setSelectedAnnouncement] = useState(null);
   const [isCreateOpen, setIsCreateOpen] = useState(false);
-  const [fileList, setFileList] = useState([]);
   const [receiptsData, setReceiptsData] = useState(null);
   const [isReceiptsOpen, setIsReceiptsOpen] = useState(false);
   
@@ -98,23 +98,20 @@ export default function CompanyAnnouncementPage() {
   };
 
   const handleCreate = async (values) => {
-    try {
-      const data = { 
-        ...values, 
-        attachments: fileList.map(f => f.originFileObj), 
-        scheduledAt: values.scheduledAt.toISOString(),
-        department: values.department || 'All Departments'
-      };
-      await announcementApi.create(data);
-      messageApi.success('Announcement created successfully!');
-      setIsCreateOpen(false);
-      form.resetFields();
-      setFileList([]);
-      fetchAnnouncements();
-    } catch (error) {
-      messageApi.error('Error creating announcement');
-    }
-  };
+  try {
+    const data = { 
+      ...values, 
+      department: values.department || 'All Departments'
+    };
+    await announcementApi.create(data);
+    messageApi.success('Announcement created successfully!');
+    setIsCreateOpen(false);
+    form.resetFields();
+    fetchAnnouncements();
+  } catch (error) {
+    messageApi.error('Error creating announcement');
+  }
+};
 
   const handleViewReceipts = async (id) => {
     try {
@@ -125,16 +122,17 @@ export default function CompanyAnnouncementPage() {
       messageApi.error('Failed to load read receipts');
     }
   };
-    const handleDelete = async (id) => {
+
+  const handleDelete = async (id) => {
     try {
       await announcementApi.delete(id);
       messageApi.success('Announcement deleted successfully!');
-      // Cập nhật lại danh sách trên giao diện
       setAnnouncements(prev => prev.filter(item => item._id !== id));
     } catch (error) {
       messageApi.error('Failed to delete announcement');
     }
   };
+
   if (loading) return <div className="h-full flex items-center justify-center"><Spin size="large" /></div>;
 
   return (
@@ -227,7 +225,7 @@ export default function CompanyAnnouncementPage() {
                 </div>
 
                 <div className="divide-y divide-gray-100">
-                                    {filteredAnnouncements.map(item => {
+                  {filteredAnnouncements.map(item => {
                     const isRead = item.readBy?.includes(user?._id);
                     const config = TYPE_CONFIG[item.type];
                     const Icon = config.icon;
@@ -256,15 +254,13 @@ export default function CompanyAnnouncementPage() {
                           </div>
                         </div>
 
-                        {/* PHẦN BÊN PHẢI: Trạng thái đọc + Nút Xóa */}
                         <div className="flex flex-col items-end justify-between">
                           {!isRead ? (
                             <div className="w-2 h-2 rounded-full bg-[#4C8964] mt-1.5 shrink-0"></div>
                           ) : (
-                            <div></div> // Giữ khoảng trống nếu đã đọc
+                            <div></div>
                           )}
 
-                          {/* Nút Xóa dành cho Admin/Manager */}
                           {(user?.role === 'admin' || user?.role === 'manager') && (
                             <div className="opacity-0 group-hover:opacity-100 transition-opacity">
                               <Popconfirm
@@ -277,7 +273,7 @@ export default function CompanyAnnouncementPage() {
                                 okButtonProps={{ danger: true }}
                               >
                                 <button
-                                  onClick={(e) => e.stopPropagation()} // Ngăn mở modal chi tiết
+                                  onClick={(e) => e.stopPropagation()}
                                   className="p-2 mt-2 text-[#9AA59D] hover:text-red-600 hover:bg-red-50 rounded-md transition-colors"
                                   title="Delete Announcement"
                                 >
@@ -345,62 +341,152 @@ export default function CompanyAnnouncementPage() {
         </div>
       </div>
 
-      {/* MODAL XEM CHI TIẾT */}
+      {/* ==================== MODAL XEM CHI TIẾT (REDESIGN) ==================== */}
       <Modal 
         open={!!selectedAnnouncement} 
         onCancel={() => setSelectedAnnouncement(null)} 
         footer={null} 
-        width={700}
-        closeIcon={<X size={20} className="text-black font-bold"/>}
+        width={720}
+        closeIcon={<X size={20} className="text-gray-500 hover:text-gray-800"/>}
         className="rounded-2xl overflow-hidden"
+        styles={{ body: { padding: 0 } }}
       >
-        {selectedAnnouncement && (
-          <div className="pt-2">
-            <div className="flex gap-2 mb-4">
-               <Tag className={`m-0 border font-bold px-3 py-1 rounded-md ${TYPE_CONFIG[selectedAnnouncement.type].color}`}>{TYPE_CONFIG[selectedAnnouncement.type].label}</Tag>
-               {selectedAnnouncement.pinned && <Tag className="m-0 border bg-gray-100 text-gray-700 font-bold px-3 py-1 rounded-md flex items-center gap-1"><Pin size={12}/> Pinned</Tag>}
-            </div>
-            
-            <h2 className="text-[23px] font-bold text-[#24332A] leading-tight tracking-[-0.02em]">{selectedAnnouncement.title}</h2>
-            <div className="flex flex-wrap items-center gap-x-4 gap-y-2 mt-3 text-[13px] text-[#7A877F] font-medium pb-4 border-b border-[#E9EEEA]">
-               <span className="flex items-center gap-1.5"><UserRound size={15}/> {selectedAnnouncement.author?.fullName || 'Admin'}</span>
-               <span className="flex items-center gap-1.5"><CalendarDays size={15}/> {dayjs(selectedAnnouncement.createdAt).format('MMMM DD, YYYY')}</span>
-            </div>
+        {selectedAnnouncement && (() => {
+          const cfg = TYPE_CONFIG[selectedAnnouncement.type];
+          const TypeIcon = cfg.icon;
+          const isUrgent = selectedAnnouncement.type === 'urgent';
+          const isImportant = selectedAnnouncement.type === 'important';
 
-            <div className="mt-5 bg-[#F5F8F6] p-4 rounded-lg border border-[#E8EEEA]">
-              <p className="text-sm font-semibold text-[#35443A]">{selectedAnnouncement.summary}</p>
-            </div>
-            
-            <div className="mt-5 max-h-[35vh] overflow-y-auto text-[14px] leading-[1.8] text-[#46534B] whitespace-pre-wrap">
-              {selectedAnnouncement.content}
-            </div>
+          return (
+            <div>
+              {/* Header banner */}
+              <div 
+                className="relative px-8 pt-8 pb-6"
+                style={{ 
+                  background: `linear-gradient(135deg, ${cfg.accent}10 0%, ${cfg.accent}05 100%)`,
+                  borderBottom: `1px solid ${cfg.accent}25`
+                }}
+              >
+                <div className="flex items-center gap-2 mb-3 flex-wrap">
+                  <span 
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] font-bold uppercase tracking-wider text-white"
+                    style={{ backgroundColor: cfg.accent }}
+                  >
+                    <TypeIcon size={12} /> {cfg.label}
+                  </span>
+                  {selectedAnnouncement.pinned && (
+                    <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-bold uppercase tracking-wider bg-amber-100 text-amber-700 border border-amber-200">
+                      <Pin size={11} className="fill-current" /> Pinned
+                    </span>
+                  )}
+                  {(isUrgent || isImportant) && (
+                    <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-bold uppercase tracking-wider bg-white text-gray-700 border border-gray-200">
+                      <ShieldAlert size={11} /> Requires Attention
+                    </span>
+                  )}
+                </div>
 
-            {selectedAnnouncement.attachments?.length > 0 && (
-              <div className="mt-6 border-t border-gray-100 pt-4">
-                <p className="text-sm font-bold text-black mb-3">Attachments</p>
-                <div className="flex flex-col gap-2">
-                  {selectedAnnouncement.attachments.map((f, i) => (
-                    <a key={i} href={`http://localhost:5000${f.url}`} target="_blank" rel="noreferrer" className="flex items-center gap-2 p-3 rounded-lg bg-[#F0F5F1] text-[#356448] hover:bg-[#E7F0E9] transition text-sm font-medium">
-                      <FileText size={16}/> {f.name} <span className="text-xs text-blue-500 ml-auto">({f.size})</span>
-                    </a>
-                  ))}
+                <h2 className="text-[26px] font-bold text-[#1F2D25] leading-tight tracking-[-0.02em]">
+                  {selectedAnnouncement.title}
+                </h2>
+
+                {/* Author + date */}
+                <div className="flex flex-wrap items-center gap-x-5 gap-y-2 mt-4">
+                  <div className="flex items-center gap-2">
+                    <Avatar 
+                      size={28} 
+                      src={selectedAnnouncement.author?.avatar !== 'none' ? selectedAnnouncement.author?.avatar : null}
+                      className="bg-[#285C43] text-white font-semibold text-xs"
+                    >
+                      {selectedAnnouncement.author?.fullName?.charAt(0) || 'A'}
+                    </Avatar>
+                    <div className="leading-tight">
+                      <p className="text-[10px] font-semibold uppercase tracking-wider text-gray-400">Posted by</p>
+                      <p className="text-[13px] font-semibold text-[#24332A]">
+                        {selectedAnnouncement.author?.fullName || 'Administrator'}
+                      </p>
+                    </div>
+                  </div>
+                  <div className="leading-tight">
+                    <p className="text-[10px] font-semibold uppercase tracking-wider text-gray-400">Posted at</p>
+                    <p className="text-[13px] font-semibold text-[#24332A]">
+                      {dayjs(selectedAnnouncement.createdAt).format('MMM DD, YYYY · HH:mm')}
+                    </p>
+                  </div>
                 </div>
               </div>
-            )}
 
-            <div className="mt-8 pt-4 border-t border-gray-200 flex justify-between items-center">
-              {(user?.role === 'admin' || user?.role === 'manager') ? (
-                <Button type="dashed" onClick={() => handleViewReceipts(selectedAnnouncement._id)} icon={<Users size={16}/>}>
-                  Read Receipts ({selectedAnnouncement.readBy?.length || 0})
+              {/* Meta info grid */}
+              <div className="grid grid-cols-3 gap-px bg-[#E9EEEA] mx-8 my-6 rounded-lg overflow-hidden border border-[#E9EEEA]">
+                <div className="bg-white px-4 py-3">
+                  <p className="text-[10px] font-semibold uppercase tracking-wider text-gray-400 mb-0.5">Department</p>
+                  <p className="text-[13px] font-semibold text-[#24332A] flex items-center gap-1.5">
+                    <Building2 size={13} className="text-gray-400"/> {selectedAnnouncement.department}
+                  </p>
+                </div>
+                <div className="bg-white px-4 py-3">
+                  <p className="text-[10px] font-semibold uppercase tracking-wider text-gray-400 mb-0.5">Priority</p>
+                  <p className="text-[13px] font-semibold" style={{ color: cfg.accent }}>
+                    {cfg.label}
+                  </p>
+                </div>
+                <div className="bg-white px-4 py-3">
+                  <p className="text-[10px] font-semibold uppercase tracking-wider text-gray-400 mb-0.5">Read by</p>
+                  <p className="text-[13px] font-semibold text-[#24332A] flex items-center gap-1.5">
+                    <Users size={13} className="text-gray-400"/> {selectedAnnouncement.readBy?.length || 0} people
+                  </p>
+                </div>
+              </div>
+
+              {/* Summary */}
+              <div className="px-8 mb-5">
+                <div 
+                  className="rounded-lg px-5 py-4 border-l-[3px]"
+                  style={{ 
+                    backgroundColor: `${cfg.accent}08`, 
+                    borderLeftColor: cfg.accent 
+                  }}
+                >
+                  <p className="text-[10px] font-bold uppercase tracking-wider text-gray-500 mb-1">Summary</p>
+                  <p className="text-[14px] font-semibold text-[#24332A] leading-relaxed">
+                    {selectedAnnouncement.summary}
+                  </p>
+                </div>
+              </div>
+
+              {/* Content */}
+              <div className="px-8 mb-6">
+                <p className="text-[10px] font-bold uppercase tracking-wider text-gray-500 mb-2">Content</p>
+                <div className="max-h-[40vh] overflow-y-auto text-[14px] leading-[1.85] text-[#3B4942] whitespace-pre-wrap pr-2">
+                  {selectedAnnouncement.content}
+                </div>
+              </div>
+
+              {/* Footer actions */}
+              <div className="px-8 py-4 bg-[#FAFBFA] border-t border-[#E9EEEA] flex justify-between items-center">
+                {(user?.role === 'admin' || user?.role === 'manager') ? (
+                  <Button 
+                    type="dashed" 
+                    onClick={() => handleViewReceipts(selectedAnnouncement._id)} 
+                    icon={<Users size={16}/>}
+                    className="font-semibold"
+                  >
+                    Read Receipts ({selectedAnnouncement.readBy?.length || 0})
+                  </Button>
+                ) : <div></div>}
+                <Button 
+                  onClick={() => setSelectedAnnouncement(null)} 
+                  className="bg-[#285C43] text-white h-10 px-6 rounded-lg font-semibold border-none hover:bg-[#204A36] hover:text-white"
+                >
+                  Close
                 </Button>
-              ) : <div></div>}
-              <Button onClick={() => setSelectedAnnouncement(null)} className="bg-[#285C43] text-white h-10 px-6 rounded-lg font-semibold border-none hover:bg-[#204A36]">Close</Button>
+              </div>
             </div>
-          </div>
-        )}
+          );
+        })()}
       </Modal>
 
-      {/* MODAL TẠO MỚI - DÙNG FORM CHUẨN */}
+      {/* ==================== MODAL TẠO MỚI (BỎ ATTACHMENTS) ==================== */}
       <Modal 
         open={isCreateOpen} 
         onCancel={() => setIsCreateOpen(false)} 
@@ -409,7 +495,7 @@ export default function CompanyAnnouncementPage() {
         title={<span className="text-lg font-semibold text-[#24332A]">Create New Announcement</span>}
         className="rounded-2xl"
       >
-        <Form form={form} layout="vertical" onFinish={handleCreate} className="mt-5" initialValues={{ type: 'general', department: 'All Departments', pinned: false, scheduledAt: dayjs() }}>
+        <Form form={form} layout="vertical" onFinish={handleCreate} className="mt-5" initialValues={{ type: 'general', department: 'All Departments', pinned: false}}>
           <Form.Item name="title" label={<span className="font-bold">Title</span>} rules={[{ required: true, message: 'Please enter title!' }]}>
             <Input size="large" placeholder="e.g. Update on company policies..." className="rounded-lg" />
           </Form.Item>
@@ -429,25 +515,6 @@ export default function CompanyAnnouncementPage() {
             <Form.Item name="type" label={<span className="font-bold">Announcement Type</span>}>
               <Select size="large" options={Object.keys(TYPE_CONFIG).map(k => ({value: k, label: TYPE_CONFIG[k].label}))} />
             </Form.Item>
-          </div>
-
-          <Form.Item name="scheduledAt" label={<span className="font-bold">Schedule Publish Time</span>} rules={[{ required: true }]}>
-            <DatePicker showTime className="w-full h-[40px] rounded-lg" format="DD/MM/YYYY HH:mm" />
-          </Form.Item>
-
-          <div className="mb-6">
-            <label className="text-sm font-bold block mb-2">Attachments</label>
-            <Upload.Dragger 
-              multiple 
-              beforeUpload={() => false}
-              fileList={fileList}
-              onChange={({ fileList }) => setFileList(fileList)}
-              className="bg-[#F7F9F7] rounded-lg border-dashed border-2 hover:border-[#668B73] transition-colors"
-            >
-              <p className="ant-upload-drag-icon"><UploadCloud size={32} className="text-gray-400 mx-auto"/></p>
-              <p className="text-sm font-semibold text-gray-700 mt-2">Click or drag files here to upload</p>
-              <p className="text-xs text-gray-400 mt-1">Support PDF, DOCX, PNG, JPG (Max 5MB)</p>
-            </Upload.Dragger>
           </div>
 
           <Form.Item name="pinned" valuePropName="checked" className="mb-0 bg-[#F5F8F6] p-4 rounded-lg border border-[#E4EAE6]">
