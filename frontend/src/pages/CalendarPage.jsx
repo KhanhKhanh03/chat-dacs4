@@ -53,14 +53,25 @@ export default function CalendarPage() {
 
   const year = currentMonth.year();
   const month = currentMonth.month();
+  const weekStart = currentMonth.startOf('day').subtract((currentMonth.day() + 6) % 7, 'day');
+  const weekDays = Array.from({ length: 7 }, (_, index) => weekStart.add(index, 'day'));
 
   // ================= FETCH DATA =================
   const fetchCalendarData = async () => {
     try {
       setLoading(true);
-      const res = await eventApi.getAll(month + 1, year);
-      
-      const mappedEvents = res.data.events.map(ev => {
+      const monthsToFetch = viewMode === 'week'
+        ? [...new Map(weekDays.map(date => [
+          `${date.year()}-${date.month()}`,
+          { month: date.month() + 1, year: date.year() }
+        ])).values()]
+        : [{ month: month + 1, year }];
+      const responses = await Promise.all(
+        monthsToFetch.map(({ month: requestedMonth, year: requestedYear }) =>
+          eventApi.getAll(requestedMonth, requestedYear)
+        )
+      );
+      const mappedEvents = responses.flatMap(res => res.data.events).map(ev => {
         const d = dayjs(ev.start);
         return {
           ...ev,
@@ -74,7 +85,7 @@ export default function CalendarPage() {
         };
       });
 
-      const mappedTasks = res.data.tasks.map(t => {
+      const mappedTasks = responses.flatMap(res => res.data.tasks).map(t => {
         const d = dayjs(t.deadline);
         return {
           id: `task-${t._id}`,
@@ -99,7 +110,7 @@ export default function CalendarPage() {
     }
   };
 
-  useEffect(() => { fetchCalendarData(); }, [currentMonth]);
+  useEffect(() => { fetchCalendarData(); }, [currentMonth, viewMode]);
 
     // ================= REMINDER POPUP =================
   const dismissedIds = useRef(new Set()); // Store IDs dismissed with Close
@@ -155,7 +166,7 @@ export default function CalendarPage() {
   }, []);
 
   // ================= HELPERS =================
-  const allItems = [...events, ...taskDeadlines];
+  const allItems = useMemo(() => [...events, ...taskDeadlines], [events, taskDeadlines]);
 
   const daysInMonth = currentMonth.daysInMonth();
   const firstDayOffset = (currentMonth.startOf('month').day() + 6) % 7;
@@ -173,13 +184,15 @@ export default function CalendarPage() {
       .sort((a, b) => a.day - b.day || a.time.localeCompare(b.time));
   }, [allItems, year, month]);
 
-  const changeMonth = (amount) => setCurrentMonth((prev) => prev.add(amount, 'month'));
-  const goToToday = () => setCurrentMonth(today.startOf('month'));
+  const changePeriod = (amount) => setCurrentMonth((prev) =>
+    viewMode === 'week' ? prev.add(amount, 'week') : prev.add(amount, 'month')
+  );
+  const goToToday = () => setCurrentMonth(viewMode === 'week' ? today : today.startOf('month'));
   const getEventsForDay = (day) => monthEvents.filter((item) => item.day === day);
 
   const openCreateModal = (day = null) => {
     setForm({
-      title: '', date: day ? currentMonth.date(day) : currentMonth.date(1),
+      title: '', date: day ? currentMonth.date(day) : (viewMode === 'week' ? currentMonth : currentMonth.date(1)),
       time: dayjs('09:00', 'HH:mm'), type: 'normal', location: '', onlineLink: '', description: '', participants: []
     });
     setIsEditMode(false);
@@ -363,8 +376,8 @@ export default function CalendarPage() {
             </div>
             <div className="flex items-center gap-2">
               <Button onClick={goToToday} className="h-8 rounded-lg border-gray-200 px-3 text-xs font-bold text-gray-600 hover:!border-black hover:!text-black">Today</Button>
-              <Button onClick={() => changeMonth(-1)} icon={<ChevronLeft size={16} />} className="flex h-8 w-8 items-center justify-center rounded-lg border-gray-200 p-0" />
-              <Button onClick={() => changeMonth(1)} icon={<ChevronRight size={16} />} className="flex h-8 w-8 items-center justify-center rounded-lg border-gray-200 p-0" />
+              <Button onClick={() => changePeriod(-1)} icon={<ChevronLeft size={16} />} className="flex h-8 w-8 items-center justify-center rounded-lg border-gray-200 p-0" />
+              <Button onClick={() => changePeriod(1)} icon={<ChevronRight size={16} />} className="flex h-8 w-8 items-center justify-center rounded-lg border-gray-200 p-0" />
             </div>
           </div>
 
@@ -417,14 +430,11 @@ export default function CalendarPage() {
 
           {/* WEEK VIEW (24 HOURS - TASKS - OVERLAPPING TIME) */}
           {viewMode === 'week' && (() => {
-            const startOfWeek = currentMonth.startOf('week').add(1, 'day'); 
-            const displayDays = Array.from({ length: 7 }, (_, i) => startOfWeek.add(i, 'day'));
-
             // Show all 24 hours
             const hours = Array.from({ length: 24 }, (_, i) => i);
 
             const getEventsForDate = (date) => {
-              return monthEvents.filter(e => dayjs(e.start).isSame(date, 'day'));
+              return allItems.filter(e => dayjs(e.start).isSame(date, 'day'));
             };
 
             return (
@@ -432,7 +442,7 @@ export default function CalendarPage() {
                 {/* Sticky day header */}
                 <div className="grid grid-cols-[60px_repeat(7,1fr)] sticky top-0 z-20 bg-white shadow-sm border-b border-gray-100">
                   <div className="p-2"></div>
-                  {displayDays.map(date => {
+                  {weekDays.map(date => {
                     const isToday = date.isSame(dayjs(), 'day');
                     return (
                       <div key={date.toString()} className={`p-2 text-center border-l border-gray-100 flex flex-col items-center justify-center ${isToday ? 'bg-[#90EE90]/10' : ''}`}>
@@ -455,7 +465,7 @@ export default function CalendarPage() {
                       </div>
                       
                       {/* Events column for each day */}
-                      {displayDays.map(date => {
+                      {weekDays.map(date => {
                         const dayEvents = getEventsForDate(date);
                         const currentHourEvents = dayEvents.filter(e => dayjs(e.start).hour() === hour);
 

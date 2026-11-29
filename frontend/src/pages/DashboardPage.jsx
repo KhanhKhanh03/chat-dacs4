@@ -17,7 +17,7 @@ export default function DashboardPage() {
   const { user } = useAuth();
   const { conversations, totalUnread } = useChat();
   
-  const [search, setSearch] = useState('');
+  
   const [events, setEvents] = useState([]);
   const [announcements, setAnnouncements] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -50,8 +50,14 @@ export default function DashboardPage() {
   // ================= FORMAT DATA CHO UI =================
   
   // 1. Format Events (Lấy 3 event gần nhất)
-  const formattedEvents = useMemo(() => {
-    return events.slice(0, 3).map(e => {
+  // 1. Format Events — chỉ lấy event từ hôm nay trở đi, sort theo thời gian tăng dần
+const formattedEvents = useMemo(() => {
+  const now = dayjs();
+  return [...events]
+    .filter(e => dayjs(e.start).isAfter(now.startOf('day')))   // bỏ event đã qua
+    .sort((a, b) => new Date(a.start) - new Date(b.start))     // gần nhất lên đầu
+    .slice(0, 3)
+    .map(e => {
       const d = dayjs(e.start);
       const end = e.end ? dayjs(e.end) : null;
       let timeText = d.format('h:mm A');
@@ -67,24 +73,31 @@ export default function DashboardPage() {
         type: e.onlineLink ? 'Online' : 'Meeting'
       };
     });
-  }, [events]);
+}, [events]);
 
   // 2. Format Conversations (Lấy 3 chat gần nhất)
-  const formattedConversations = useMemo(() => {
-    const colors = [
-      'bg-violet-100 text-violet-700',
-      'bg-emerald-100 text-emerald-700',
-      'bg-amber-100 text-amber-700',
-      'bg-blue-100 text-blue-700',
-      'bg-rose-100 text-rose-700'
-    ];
-    
-    return conversations.slice(0, 3).map((c, i) => {
+  // 2. Format Conversations — bỏ chat trống, sort theo tin nhắn mới nhất
+const formattedConversations = useMemo(() => {
+  const colors = [
+    'bg-violet-100 text-violet-700',
+    'bg-emerald-100 text-emerald-700',
+    'bg-amber-100 text-amber-700',
+    'bg-blue-100 text-blue-700',
+    'bg-rose-100 text-rose-700'
+  ];
+  
+  return [...conversations]
+    .filter(c => c.lastMessage?.createdAt)                        // bỏ conversation chưa có tin nhắn
+    .sort((a, b) =>
+      new Date(b.lastMessage.createdAt) - new Date(a.lastMessage.createdAt)
+    )                                                              // mới nhất lên đầu
+    .slice(0, 3)
+    .map((c, i) => {
       const name = c.type === 'group' ? c.name : (c.otherUser?.fullName || 'User');
       const initials = name.split(' ').map(n => n[0]).join('').substring(0, 2).toUpperCase();
-      const lastMsgTime = c.lastMessage?.createdAt ? dayjs(c.lastMessage.createdAt).format('h:mm A') : '';
-      let msgContent = c.lastMessage?.content || 'No messages yet';
-      if (c.lastMessage?.type === 'file') msgContent = '[File]';
+      const lastMsgTime = dayjs(c.lastMessage.createdAt).format('h:mm A');
+      let msgContent = c.lastMessage.content || 'No messages yet';
+      if (c.lastMessage.type === 'file') msgContent = '[File]';
       
       return {
         id: c._id,
@@ -96,24 +109,18 @@ export default function DashboardPage() {
         color: colors[i % colors.length]
       };
     });
-  }, [conversations]);
-
+}, [conversations]);
   // 3. Thông báo mới nhất
   const latestAnnouncement = announcements.length > 0 ? announcements[0] : null;
 
-  // Lọc theo thanh search (nếu có)
-  const filteredMessages = useMemo(
-    () => formattedConversations.filter((m) => `${m.name} ${m.message}`.toLowerCase().includes(search.toLowerCase())),
-    [formattedConversations, search]
-  );
-
   // ================= THỐNG KÊ =================
   const stats = {
-    totalAnnouncements: announcements.length,
-    unreadAnnouncements: announcements.filter(a => !a.readBy?.includes(user?._id)).length,
-    upcomingMeetings: events.length,
-    unreadMessages: totalUnread
-  };
+  totalAnnouncements: announcements.length,
+  unreadAnnouncements: announcements.filter(a => !a.readBy?.includes(user?._id)).length,
+  // Chỉ đếm event chưa diễn ra (từ bây giờ trở đi)
+  upcomingMeetings: events.filter(e => dayjs(e.start).isAfter(dayjs())).length,
+  unreadMessages: totalUnread
+};
 
   const todayFormatted = dayjs().format('dddd, MMMM DD, YYYY').toUpperCase();
 
@@ -234,7 +241,7 @@ export default function DashboardPage() {
             <div className="rounded-[20px] border border-[#e9ede8] bg-white p-5 shadow-[0_3px_15px_rgba(20,35,25,0.025)] sm:p-6">
               <SectionHeading eyebrow="KEEP IN TOUCH" title="Recent messages" action="Open chat" onAction={() => goTo('/chat')} />
               <div className="mt-4 space-y-1">
-                {filteredMessages.map((item) => (
+                {formattedConversations.map((item) => (
                   <button key={item.id} onClick={() => goTo('/chat')} className="flex w-full items-center gap-3 rounded-xl p-2.5 text-left transition hover:bg-[#f8faf7]">
                     <div className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-[10px] font-extrabold ${item.color}`}>{item.initials}</div>
                     <div className="min-w-0 flex-1">
@@ -247,7 +254,7 @@ export default function DashboardPage() {
                     {item.unread > 0 && <span className="flex h-5 min-w-5 shrink-0 items-center justify-center rounded-full bg-[#91c96d] px-1.5 text-[9px] font-bold text-white">{item.unread}</span>}
                   </button>
                 ))}
-                {filteredMessages.length === 0 && <p className="py-6 text-center text-xs text-gray-400">No recent messages.</p>}
+                {formattedConversations.length === 0 && <p className="py-6 text-center text-xs text-gray-400">No recent messages.</p>}
               </div>
               <button onClick={() => goTo('/chat')} className="mt-2 inline-flex items-center gap-1 text-[11px] font-bold text-[#668f4b] hover:text-[#3e672b]">Go to messages <ArrowUpRight size={13} /></button>
             </div>
