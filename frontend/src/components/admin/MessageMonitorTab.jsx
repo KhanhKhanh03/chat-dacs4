@@ -17,13 +17,17 @@ export default function MessageMonitorTab() {
   const [departments, setDepartments] = useState([]);
   const [messages, setMessages] = useState([]);
   
-  // Filters state
   const [selectedDept, setSelectedDept] = useState(null);
   const [selectedUser, setSelectedUser] = useState(null);
   const [dateRange, setDateRange] = useState(null);
   const [searchTriggered, setSearchTriggered] = useState(false);
 
-  // Load data
+  // ⭐ HÀM LẤY ẢNH QUA API GIẢI MÃ
+  const getImageUrl = (userId, type = 'avatar') => {
+    if (!userId) return null;
+    return `http://localhost:5000/api/users/${userId}/image/${type}`;
+  };
+
   useEffect(() => {
     const fetchData = async () => {
       try {
@@ -42,10 +46,8 @@ export default function MessageMonitorTab() {
     fetchData();
   }, []);
 
-  // Filter Users based on selected Department
   const filteredUsers = users.filter(u => !selectedDept || u.department?._id === selectedDept);
 
-  // Handle Search Button click
   const handleSearch = () => {
     if (!selectedUser) {
       message.warning('Please select an employee to view messages!');
@@ -54,18 +56,14 @@ export default function MessageMonitorTab() {
     setSearchTriggered(true);
   };
 
-  // Logic Filter Messages
   const filteredMessages = useMemo(() => {
     if (!searchTriggered || !selectedUser) return [];
 
-    // 1. Lấy tất cả tin nhắn của User này (cả gửi và nhận)
     let result = messages.filter(msg => {
       const isSender = msg.senderId?._id === selectedUser;
       
-      // Kiểm tra xem user có trong conversation không (dành cho chat 1-1 hoặc group)
       let isReceiver = false;
       if (msg.conversationId && msg.conversationId.members) {
-        // Do backend đã populate members.user, nên ta cần check đúng path
         isReceiver = msg.conversationId.members.some(m => {
           const memberId = m.user?._id || m.user;
           return memberId === selectedUser;
@@ -75,7 +73,6 @@ export default function MessageMonitorTab() {
       return isSender || isReceiver;
     });
 
-    // 2. Lọc theo thời gian (nếu có)
     if (dateRange && dateRange[0] && dateRange[1]) {
       result = result.filter(msg => {
         const msgDate = dayjs(msg.createdAt);
@@ -83,33 +80,38 @@ export default function MessageMonitorTab() {
       });
     }
 
-    // 3. Sắp xếp mới nhất lên đầu
     return result.sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
   }, [searchTriggered, selectedUser, dateRange, messages]);
 
-  // Hàm xử lý URL ảnh
-  const getImageUrl = (url) => {
-    if (!url || url === 'none') return null;
-    return url.startsWith('data:') ? url : `http://localhost:5000${url}`;
-  };
-
-  // Render từng tin nhắn
   const renderMessageItem = (item) => {
     const isFile = item.type !== 'text';
     const senderName = item.senderId?.fullName || 'Unknown';
     const isGroup = item.conversationId?.type === 'group';
     let targetName = isGroup ? item.conversationId?.name : 'Direct Message';
 
+    // Lấy avatar qua API giải mã
+    const avatarUrl = getImageUrl(item.senderId?._id, 'avatar');
+
     return (
       <List.Item className="hover:bg-gray-50 transition px-4 py-3 border-b border-gray-100">
         <div className="flex w-full gap-4">
-          <Avatar 
-            size="large" 
-            src={getImageUrl(item.senderId?.avatar)} 
-            className="bg-brand-mint text-black font-bold flex-shrink-0"
-          >
-            {senderName.charAt(0)}
-          </Avatar>
+          {/* SỬ DỤNG CUSTOM AVATAR ĐỂ XỬ LÝ LỖI ẢNH */}
+          <div className="relative flex-shrink-0 w-10 h-10">
+            {avatarUrl ? (
+              <img 
+                src={avatarUrl}
+                alt={senderName}
+                onError={(e) => { e.target.style.display = 'none'; e.target.nextSibling.style.display = 'flex'; }}
+                className="w-full h-full rounded-full object-cover border-2 border-black bg-white"
+              />
+            ) : null}
+            
+            <div 
+              className={`w-full h-full rounded-full bg-brand-mint border-2 border-black flex items-center justify-center text-black font-bold text-sm ${avatarUrl ? 'hidden' : 'flex'}`}
+            >
+              {senderName.charAt(0).toUpperCase()}
+            </div>
+          </div>
 
           <div className="flex-1 min-w-0">
             <div className="flex justify-between items-start mb-1">
@@ -151,14 +153,12 @@ export default function MessageMonitorTab() {
   return (
     <Card bordered={false} className="shadow-sm rounded-2xl border-2 border-gray-200 flex flex-col h-[80vh]">
       
-      {/* HEADER & FILTERS */}
       <div className="mb-6 bg-white p-4 rounded-xl border-b border-gray-100 flex-shrink-0">
         <h2 className="text-xl font-black text-black mb-4 flex items-center gap-2">
           <MessageOutlined className="text-brand-mint" /> Message Monitoring
         </h2>
         
         <div className="flex flex-wrap items-end gap-4">
-          {/* 1. Select Department */}
           <div>
             <label className="block text-xs font-bold text-gray-500 mb-1">Department</label>
             <Select 
@@ -175,7 +175,6 @@ export default function MessageMonitorTab() {
             </Select>
           </div>
 
-          {/* 2. Select User */}
           <div>
             <label className="block text-xs font-bold text-gray-500 mb-1">Employee</label>
             <Select 
@@ -193,54 +192,39 @@ export default function MessageMonitorTab() {
             </Select>
           </div>
 
-          {/* 3. Date Range */}
           <div>
             <label className="block text-xs font-bold text-gray-500 mb-1">Time Range</label>
             <RangePicker 
               onChange={(val) => {
                 setDateRange(val);
                 setSearchTriggered(false);
-              }} 
+              }}
             />
           </div>
-
-          {/* 4. Search Button */}
+          
           <Button 
             type="primary" 
             icon={<SearchOutlined />} 
             onClick={handleSearch}
-            className="bg-black text-brand-mint h-8 font-bold border-none"
+            className="bg-black text-white font-bold h-8"
           >
-            Enter Search
+            Search
           </Button>
         </div>
       </div>
 
-      {/* MESSAGES LIST */}
-      <div className="flex-1 overflow-y-auto custom-scrollbar bg-gray-50 rounded-xl border border-gray-200 p-4">
+      <div className="flex-1 overflow-y-auto custom-scrollbar bg-white border border-gray-100 rounded-xl">
         {!searchTriggered ? (
-          <Empty 
-            image={Empty.PRESENTED_IMAGE_SIMPLE} 
-            description={<span className="text-gray-400">Select filters and press "Enter Search"</span>} 
-            className="mt-20"
-          />
+          <div className="flex items-center justify-center h-full text-gray-400">
+            Select an employee and click Search to view messages.
+          </div>
         ) : filteredMessages.length === 0 ? (
-          <Empty 
-            image={Empty.PRESENTED_IMAGE_SIMPLE} 
-            description={<span className="text-gray-400">No messages found.</span>} 
-            className="mt-20"
-          />
+          <Empty description="No messages found" className="mt-10" />
         ) : (
-          <List
-            dataSource={filteredMessages}
+          <List 
+            dataSource={filteredMessages} 
             renderItem={renderMessageItem}
-            split={false}
-            pagination={{ 
-              pageSize: 20, 
-              align: 'bottom', 
-              showSizeChanger: false,
-              size: 'small'
-            }}
+            className="p-0"
           />
         )}
       </div>

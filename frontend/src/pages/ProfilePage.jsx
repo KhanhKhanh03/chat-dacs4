@@ -3,7 +3,7 @@ import { useParams, useNavigate } from 'react-router-dom';
 import { Form, Input, Button, Avatar, Card, message, Tag, DatePicker, Select, Spin } from 'antd';
 import {
   Camera, Briefcase, Lock, Edit3, AlignLeft, ShieldCheck, Code2, Save, X,
-  ArrowLeft, UserPlus, MessageSquare,
+  ArrowLeft, MessageSquare,
 } from 'lucide-react';
 import dayjs from 'dayjs';
 import { useAuth } from '../contexts/AuthContext';
@@ -13,29 +13,19 @@ import axiosClient from '../api/axiosClient';
 const { Option } = Select;
 const { TextArea } = Input;
 
-/**
- * ProfilePage — Trang cá nhân
- *
- * 2 chế độ:
- * - Xem chính mình: không có route param /userId → có nút Edit + Change Password
- * - Xem người khác: route /profile/:userId → read-only, ẩn nút Edit/Password
- */
 export default function ProfilePage() {
-  const { userId } = useParams(); // Nếu có → xem profile người khác
+  const { userId } = useParams();
   const navigate = useNavigate();
-  const { user: currentUser, updateUser, token } = useAuth();
+  const { user: currentUser, updateUser } = useAuth();
   const { isUserOnline } = useSocket();
 
   const isOwnProfile = !userId || userId === currentUser?._id;
 
-  // ==================== STATE ====================
-  // user hiển thị (có thể là chính mình hoặc người khác)
   const [profileUser, setProfileUser] = useState(isOwnProfile ? currentUser : null);
   const [loadingProfile, setLoadingProfile] = useState(false);
   const [isEditing, setIsEditing] = useState(false);
   const [loading, setLoading] = useState(false);
 
-  // Đổi mật khẩu
   const [pwdLoading, setPwdLoading] = useState(false);
   const [isOldPwdValid, setIsOldPwdValid] = useState(false);
   const [oldPwdError, setOldPwdError] = useState(null);
@@ -43,21 +33,23 @@ export default function ProfilePage() {
   const [form] = Form.useForm();
   const [pwdForm] = Form.useForm();
 
-  // Refs input file
   const coverInputRef = useRef(null);
   const avatarInputRef = useRef(null);
 
-  // File ảnh tạm
   const [avatarFile, setAvatarFile] = useState(null);
   const [coverFile, setCoverFile] = useState(null);
   const [avatarPreview, setAvatarPreview] = useState(null);
   const [coverPreview, setCoverPreview] = useState(null);
 
-  // Theo dõi form mật khẩu
   const newPassword = Form.useWatch('newPassword', pwdForm);
   const confirmPassword = Form.useWatch('confirmPassword', pwdForm);
 
-  // ==================== LOAD PROFILE ====================
+  // Hàm lấy URL ảnh qua API giải mã
+  const getImageUrl = (id, type) => {
+    if (!id) return null;
+    return `http://localhost:5000/api/users/${id}/image/${type}`;
+  };
+
   useEffect(() => {
     if (isOwnProfile) {
       if (currentUser) {
@@ -72,7 +64,6 @@ export default function ProfilePage() {
       return;
     }
 
-    // Xem profile người khác → fetch từ API
     const fetchProfile = async () => {
       setLoadingProfile(true);
       try {
@@ -89,10 +80,8 @@ export default function ProfilePage() {
       }
     };
     fetchProfile();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [userId, isOwnProfile, currentUser]);
+  }, [userId, isOwnProfile, currentUser, navigate, form]);
 
-  // Cập nhật form khi profileUser thay đổi
   useEffect(() => {
     if (profileUser) {
       form.setFieldsValue({
@@ -102,7 +91,6 @@ export default function ProfilePage() {
     }
   }, [profileUser, form]);
 
-  // ==================== CHECK OLD PASSWORD ====================
   const checkOldPassword = async (value) => {
     if (!value) {
       setIsOldPwdValid(false);
@@ -119,7 +107,6 @@ export default function ProfilePage() {
     }
   };
 
-  // ==================== FILE CHANGE ====================
   const handleFileChange = (file, type) => {
     if (!file) return;
     const reader = new FileReader();
@@ -132,7 +119,6 @@ export default function ProfilePage() {
     if (type === 'cover') setCoverFile(file);
   };
 
-  // ==================== UPDATE PROFILE ====================
   const handleUpdateProfile = async (values) => {
     try {
       setLoading(true);
@@ -143,6 +129,7 @@ export default function ProfilePage() {
       formData.append('address', values.address || '');
       formData.append('bio', values.bio || '');
       formData.append('skills', JSON.stringify(values.skills || []));
+      
       if (avatarFile) formData.append('avatar', avatarFile);
       if (coverFile) formData.append('coverImage', coverFile);
 
@@ -154,11 +141,12 @@ export default function ProfilePage() {
       setProfileUser(res.data.user);
       setAvatarPreview(res.data.user.avatar);
       setCoverPreview(res.data.user.coverImage);
+      setAvatarFile(null);
+      setCoverFile(null);
 
       message.success('Cập nhật thông tin thành công!');
       setIsEditing(false);
-      setAvatarFile(null);
-      setCoverFile(null);
+      window.location.reload(); 
     } catch (err) {
       message.error(err.response?.data?.message || 'Cập nhật thất bại');
     } finally {
@@ -166,7 +154,6 @@ export default function ProfilePage() {
     }
   };
 
-  // ==================== CHANGE PASSWORD ====================
   const handleChangePassword = async (values) => {
     if (!isOldPwdValid || newPassword !== confirmPassword) return;
     try {
@@ -185,21 +172,13 @@ export default function ProfilePage() {
     }
   };
 
-  // ==================== LOADING ====================
   if (!profileUser && loadingProfile) {
-    return (
-      <div className="p-10 text-center">
-        <Spin size="large" />
-      </div>
-    );
+    return <div className="p-10 text-center"><Spin size="large" /></div>;
   }
   if (!profileUser) {
-    return (
-      <div className="p-10 text-center text-gray-500">Không tìm thấy người dùng</div>
-    );
+    return <div className="p-10 text-center text-gray-500">Không tìm thấy người dùng</div>;
   }
 
-  // Điều kiện bật nút Update Password
   const isPasswordFormValid =
     isOwnProfile &&
     isOldPwdValid &&
@@ -209,16 +188,21 @@ export default function ProfilePage() {
     newPassword === confirmPassword;
 
   const online = isUserOnline(profileUser._id);
+  
+  // Xác định URL ảnh hiển thị (Luôn ưu tiên API nếu không phải là Blob Preview)
+  const isAvatarBlob = avatarPreview && avatarPreview.startsWith('blob:');
+  const avatarUrl = isAvatarBlob 
+    ? avatarPreview 
+    : (profileUser._id ? getImageUrl(profileUser._id, 'avatar') : null);
+
+  const isCoverBlob = coverPreview && coverPreview.startsWith('blob:');
+  const coverUrl = isCoverBlob 
+    ? coverPreview 
+    : (profileUser._id ? getImageUrl(profileUser._id, 'cover') : null);
 
   return (
-    <Form
-      form={form}
-      layout="vertical"
-      onFinish={handleUpdateProfile}
-      className="h-full overflow-y-auto bg-brand-gray custom-scrollbar"
-    >
+    <div className="h-full overflow-y-auto bg-brand-gray custom-scrollbar">
       <div className="max-w-6xl mx-auto p-6 pb-20">
-        {/* Nút quay lại (khi xem người khác) */}
         {!isOwnProfile && (
           <button
             onClick={() => navigate(-1)}
@@ -231,20 +215,15 @@ export default function ProfilePage() {
         {/* ================= HEADER COVER & AVATAR ================= */}
         <div className="bg-white rounded-3xl shadow-sm border border-gray-200 overflow-hidden mb-6 relative">
           <div
-            className={`h-56 relative group ${
-              isEditing && isOwnProfile ? 'cursor-pointer' : ''
-            }`}
+            className={`h-56 relative group ${isEditing && isOwnProfile ? 'cursor-pointer' : ''}`}
             style={
-              coverPreview && coverPreview !== 'none'
+              coverUrl
                 ? {
-                    backgroundImage: `url(${coverPreview})`,
+                    backgroundImage: `url(${coverUrl})`,
                     backgroundSize: 'cover',
                     backgroundPosition: 'center',
                   }
-                : {
-                    background:
-                      'linear-gradient(to right, #111827, #1f2937, #000000)',
-                  }
+                : { background: 'linear-gradient(to right, #111827, #1f2937, #000000)' }
             }
             onClick={() => {
               if (isEditing && isOwnProfile) coverInputRef.current.click();
@@ -270,21 +249,30 @@ export default function ProfilePage() {
             <div className="flex flex-col md:flex-row md:items-end gap-6 -mt-20">
               <div className="relative group w-fit shrink-0">
                 <div
-                  className={`relative rounded-full ${
-                    isEditing && isOwnProfile ? 'cursor-pointer' : ''
-                  }`}
+                  className={`relative rounded-full ${isEditing && isOwnProfile ? 'cursor-pointer' : ''}`}
                   onClick={() => {
                     if (isEditing && isOwnProfile) avatarInputRef.current.click();
                   }}
                 >
-                  <Avatar
-                    size={160}
-                    src={avatarPreview !== 'none' ? avatarPreview : null}
-                    className="border-[6px] border-white shadow-xl bg-gray-200"
+                  {/* SỬ DỤNG CUSTOM AVATAR */}
+                  {avatarUrl ? (
+                    <img
+                      src={avatarUrl}
+                      alt={profileUser.fullName}
+                      onError={(e) => { e.target.style.display = 'none'; e.target.nextSibling.style.display = 'flex'; }}
+                      className="rounded-full object-cover border-[6px] border-white shadow-xl bg-gray-200"
+                      style={{ width: 160, height: 160 }}
+                    />
+                  ) : null}
+                  
+                  {/* Fallback Avatar */}
+                  <div 
+                    className={`rounded-full bg-brand-mint border-[6px] border-white shadow-xl flex items-center justify-center text-black font-bold ${avatarUrl ? 'hidden' : 'flex'}`}
+                    style={{ width: 160, height: 160, fontSize: 60 }}
                   >
-                    {profileUser.fullName?.charAt(0)}
-                  </Avatar>
-                  {/* Chấm online — chỉ hiển thị khi xem người khác */}
+                    {profileUser.fullName?.charAt(0).toUpperCase()}
+                  </div>
+
                   {!isOwnProfile && (
                     <span
                       className={`absolute bottom-3 right-3 w-6 h-6 rounded-full border-4 border-white ${
@@ -326,7 +314,6 @@ export default function ProfilePage() {
               </div>
 
               <div className="flex gap-3 mb-2">
-                {/* Chỉ chủ tài khoản mới có nút Edit */}
                 {isOwnProfile ? (
                   !isEditing ? (
                     <Button
@@ -350,7 +337,7 @@ export default function ProfilePage() {
                         <X className="w-4 h-4" /> Cancel
                       </Button>
                       <Button
-                        htmlType="submit"
+                        onClick={() => form.submit()} 
                         loading={loading}
                         className="bg-black text-brand-mint font-bold border-none rounded-xl h-10 px-6 shadow-md flex items-center gap-2 hover:bg-gray-800"
                       >
@@ -359,7 +346,6 @@ export default function ProfilePage() {
                     </>
                   )
                 ) : (
-                  // Nút thao tác khi xem người khác: nhắn tin
                   <Button
                     onClick={() => navigate('/chat')}
                     className="bg-black text-brand-mint font-bold border-none rounded-xl h-10 px-6 shadow-md flex items-center gap-2 hover:bg-gray-800"
@@ -374,182 +360,101 @@ export default function ProfilePage() {
 
         {/* ================= BỐ CỤC 2 CỘT ================= */}
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-          {/* CỘT TRÁI */}
           <div className="lg:col-span-1 space-y-6">
-            <Card
-              className="rounded-2xl border-2 border-gray-100 shadow-sm"
-              title={<span className="font-black text-black">Personal Information</span>}
-            >
-              <div className="space-y-4 text-sm font-medium">
-                <Form.Item
-                  label={
-                    <span className="font-bold flex items-center gap-1">
-                      Full Name <Lock className="w-3 h-3 text-gray-400" />
-                    </span>
-                  }
-                  className="mb-0"
-                  name="fullName"
-                >
-                  <Input
-                    disabled
-                    className="bg-gray-50 text-gray-500 rounded-lg h-9 border-none font-medium"
-                  />
-                </Form.Item>
-                <Form.Item
-                  label={
-                    <span className="font-bold flex items-center gap-1">
-                      Employee ID <Lock className="w-3 h-3 text-gray-400" />
-                    </span>
-                  }
-                  className="mb-0"
-                >
-                  <Input
-                    value={profileUser.employeeId}
-                    disabled
-                    className="bg-gray-50 text-gray-500 rounded-lg h-9 border-none font-medium"
-                  />
-                </Form.Item>
-                <Form.Item
-                  label={
-                    <span className="font-bold flex items-center gap-1">
-                      Department <Lock className="w-3 h-3 text-gray-400" />
-                    </span>
-                  }
-                  className="mb-0"
-                >
-                  <Input
-                    value={profileUser.department?.name || 'N/A'}
-                    disabled
-                    className="bg-gray-50 text-gray-500 rounded-lg h-9 border-none font-medium"
-                  />
-                </Form.Item>
-                <Form.Item
-                  label={<span className="font-bold">Email</span>}
-                  className="mb-0"
-                  name="email"
-                >
-                  <Input
-                    disabled={!isEditing || !isOwnProfile}
-                    className="rounded-lg h-9 font-medium"
-                  />
-                </Form.Item>
-                <Form.Item
-                  label={<span className="font-bold">Phone Number</span>}
-                  name="phone"
-                  className="mb-0"
-                >
-                  <Input
-                    disabled={!isEditing || !isOwnProfile}
-                    className="rounded-lg h-9 font-medium"
-                  />
-                </Form.Item>
-                <Form.Item
-                  label={<span className="font-bold">Address</span>}
-                  name="address"
-                  className="mb-0"
-                >
-                  <Input
-                    disabled={!isEditing || !isOwnProfile}
-                    className="rounded-lg h-9 font-medium"
-                  />
-                </Form.Item>
-                <div className="grid grid-cols-2 gap-2">
-                  <Form.Item
-                    label={<span className="font-bold text-xs">Birthday</span>}
-                    name="dob"
-                    className="mb-0"
-                  >
-                    <DatePicker
-                      disabled={true}
-                      format="DD/MM/YYYY"
-                      className="w-full rounded-lg h-9 font-medium"
-                    />
+            <Form form={form} layout="vertical" onFinish={handleUpdateProfile}>
+              <Card
+                className="rounded-2xl border-2 border-gray-100 shadow-sm mb-6"
+                title={<span className="font-black text-black">Personal Information</span>}
+              >
+                <div className="space-y-4 text-sm font-medium">
+                  <Form.Item label={<span className="font-bold flex items-center gap-1">Full Name <Lock className="w-3 h-3 text-gray-400" /></span>} className="mb-0" name="fullName">
+                    <Input disabled className="bg-gray-50 text-gray-500 rounded-lg h-9 border-none font-medium" />
                   </Form.Item>
-                  <Form.Item
-                    label={<span className="font-bold text-xs">Gender</span>}
-                    name="gender"
-                    className="mb-0"
-                  >
-                    <Select disabled={true} className="w-full h-9">
-                      <Option value="Male">Male</Option>
-                      <Option value="Female">Female</Option>
-                      <Option value="Other">Other</Option>
-                    </Select>
+                  <Form.Item label={<span className="font-bold flex items-center gap-1">Employee ID <Lock className="w-3 h-3 text-gray-400" /></span>} className="mb-0">
+                    <Input value={profileUser.employeeId} disabled className="bg-gray-50 text-gray-500 rounded-lg h-9 border-none font-medium" />
                   </Form.Item>
+                  <Form.Item label={<span className="font-bold flex items-center gap-1">Department <Lock className="w-3 h-3 text-gray-400" /></span>} className="mb-0">
+                    <Input value={profileUser.department?.name || 'N/A'} disabled className="bg-gray-50 text-gray-500 rounded-lg h-9 border-none font-medium" />
+                  </Form.Item>
+                  <Form.Item label={<span className="font-bold">Email</span>} className="mb-0" name="email">
+                    <Input disabled={!isEditing || !isOwnProfile} className="rounded-lg h-9 font-medium" />
+                  </Form.Item>
+                  <Form.Item label={<span className="font-bold">Phone Number</span>} name="phone" className="mb-0">
+                    <Input disabled={!isEditing || !isOwnProfile} className="rounded-lg h-9 font-medium" />
+                  </Form.Item>
+                  <Form.Item label={<span className="font-bold">Address</span>} name="address" className="mb-0">
+                    <Input disabled={!isEditing || !isOwnProfile} className="rounded-lg h-9 font-medium" />
+                  </Form.Item>
+                  <div className="grid grid-cols-2 gap-2">
+                    <Form.Item label={<span className="font-bold text-xs">Birthday</span>} name="dob" className="mb-0">
+                      <DatePicker disabled={true} format="DD/MM/YYYY" className="w-full rounded-lg h-9 font-medium" />
+                    </Form.Item>
+                    <Form.Item label={<span className="font-bold text-xs">Gender</span>} name="gender" className="mb-0">
+                      <Select disabled={true} className="w-full h-9">
+                        <Option value="Male">Male</Option>
+                        <Option value="Female">Female</Option>
+                        <Option value="Other">Other</Option>
+                      </Select>
+                    </Form.Item>
+                  </div>
                 </div>
-              </div>
-            </Card>
+              </Card>
 
-            <Card
-              className="rounded-2xl border-2 border-gray-100 shadow-sm"
-              title={
-                <div className="flex items-center gap-2 font-black text-black">
-                  <Code2 className="w-5 h-5" /> Skills & Stack
-                </div>
-              }
-            >
-              <Form.Item name="skills" className="mb-0">
-                <Select
-                  mode="tags"
-                  disabled={!isEditing || !isOwnProfile}
-                  placeholder="Type a skill and press Enter..."
-                  className="w-full"
-                  tagRender={(props) => {
-                    const { label, closable, onClose } = props;
-                    return (
-                      <Tag
-                        closable={closable && isEditing && isOwnProfile}
-                        onClose={onClose}
-                        className={`border-none font-bold px-3 py-1 rounded-md mr-2 mb-2 ${
-                          isEditing && isOwnProfile
-                            ? 'bg-brand-mint text-black'
-                            : 'bg-brand-gray text-black'
-                        }`}
-                      >
-                        {label}
-                      </Tag>
-                    );
-                  }}
-                  open={isEditing && isOwnProfile ? undefined : false}
-                  suffixIcon={isEditing && isOwnProfile ? undefined : null}
-                />
-              </Form.Item>
-            </Card>
+              <Card
+                className="rounded-2xl border-2 border-gray-100 shadow-sm"
+                title={<div className="flex items-center gap-2 font-black text-black"><Code2 className="w-5 h-5" /> Skills & Stack</div>}
+              >
+                <Form.Item name="skills" className="mb-0">
+                  <Select
+                    mode="tags"
+                    disabled={!isEditing || !isOwnProfile}
+                    placeholder="Type a skill and press Enter..."
+                    className="w-full"
+                    tagRender={(props) => {
+                      const { label, closable, onClose } = props;
+                      return (
+                        <Tag
+                          closable={closable && isEditing && isOwnProfile}
+                          onClose={onClose}
+                          className={`border-none font-bold px-3 py-1 rounded-md mr-2 mb-2 ${
+                            isEditing && isOwnProfile ? 'bg-brand-mint text-black' : 'bg-brand-gray text-black'
+                          }`}
+                        >
+                          {label}
+                        </Tag>
+                      );
+                    }}
+                    open={isEditing && isOwnProfile ? undefined : false}
+                    suffix={isEditing && isOwnProfile ? undefined : null}
+                  />
+                </Form.Item>
+              </Card>
+            </Form>
           </div>
 
-          {/* CỘT PHẢI */}
           <div className="lg:col-span-2 space-y-6">
-            <Card
-              className="rounded-2xl border-2 border-gray-100 shadow-sm"
-              title={
-                <div className="flex items-center gap-2 font-black text-black">
-                  <AlignLeft className="w-5 h-5" /> Professional Bio
-                </div>
-              }
-            >
-              <Form.Item name="bio" className="mb-0">
-                <TextArea
-                  rows={6}
-                  disabled={!isEditing || !isOwnProfile}
-                  className={`text-gray-600 text-[15px] leading-relaxed rounded-lg ${
-                    !isEditing || !isOwnProfile
-                      ? 'bg-transparent border-none p-0 resize-none'
-                      : 'bg-white border-gray-300'
-                  }`}
-                  placeholder="Write something about yourself..."
-                />
-              </Form.Item>
-            </Card>
+             <Form form={form} layout="vertical" onFinish={handleUpdateProfile}>
+                <Card
+                  className="rounded-2xl border-2 border-gray-100 shadow-sm mb-6"
+                  title={<div className="flex items-center gap-2 font-black text-black"><AlignLeft className="w-5 h-5" /> Professional Bio</div>}
+                >
+                  <Form.Item name="bio" className="mb-0">
+                    <TextArea
+                      rows={6}
+                      disabled={!isEditing || !isOwnProfile}
+                      className={`text-gray-600 text-[15px] leading-relaxed rounded-lg ${
+                        !isEditing || !isOwnProfile ? 'bg-transparent border-none p-0 resize-none' : 'bg-white border-gray-300'
+                      }`}
+                      placeholder="Write something about yourself..."
+                    />
+                  </Form.Item>
+                </Card>
+             </Form>
 
-            {/* KHU VỰC ĐỔI MẬT KHẨU — chỉ hiển thị với chủ tài khoản */}
             {isOwnProfile && (
               <Card
                 className="rounded-2xl border-2 border-gray-100 shadow-sm"
-                title={
-                  <div className="flex items-center gap-2 font-black text-black">
-                    <ShieldCheck className="w-5 h-5" /> Security & Password
-                  </div>
-                }
+                title={<div className="flex items-center gap-2 font-black text-black"><ShieldCheck className="w-5 h-5" /> Security & Password</div>}
               >
                 <Form
                   form={pwdForm}
@@ -562,9 +467,7 @@ export default function ProfilePage() {
                     name="oldPassword"
                     validateStatus={oldPwdError ? 'error' : ''}
                     help={oldPwdError}
-                    rules={[
-                      { required: true, message: 'Please enter your current password!' },
-                    ]}
+                    rules={[{ required: true, message: 'Please enter your current password!' }]}
                   >
                     <Input.Password
                       placeholder="Enter current password..."
@@ -579,16 +482,10 @@ export default function ProfilePage() {
                     rules={[
                       { required: true, message: 'Please enter new password!' },
                       { min: 8, message: 'Password must be at least 8 characters!' },
-                      {
-                        pattern: /^(?=.*[A-Za-z])(?=.*\d)[A-Za-z\d@$!%*#?&]{8,}$/,
-                        message: 'Must contain both letters and numbers!',
-                      },
+                      { pattern: /^(?=.*[A-Za-z])(?=.*\d)[A-Za-z\d@$!%*#?&]{8,}$/, message: 'Must contain both letters and numbers!' },
                     ]}
                   >
-                    <Input.Password
-                      placeholder="Enter new password..."
-                      className="rounded-lg h-10"
-                    />
+                    <Input.Password placeholder="Enter new password..." className="rounded-lg h-10" />
                   </Form.Item>
 
                   <Form.Item
@@ -599,19 +496,13 @@ export default function ProfilePage() {
                       { required: true, message: 'Please confirm new password!' },
                       ({ getFieldValue }) => ({
                         validator(_, value) {
-                          if (!value || getFieldValue('newPassword') === value)
-                            return Promise.resolve();
-                          return Promise.reject(
-                            new Error('Passwords do not match!')
-                          );
+                          if (!value || getFieldValue('newPassword') === value) return Promise.resolve();
+                          return Promise.reject(new Error('Passwords do not match!'));
                         },
                       }),
                     ]}
                   >
-                    <Input.Password
-                      placeholder="Confirm new password..."
-                      className="rounded-lg h-10"
-                    />
+                    <Input.Password placeholder="Confirm new password..." className="rounded-lg h-10" />
                   </Form.Item>
 
                   <Button
@@ -632,6 +523,6 @@ export default function ProfilePage() {
           </div>
         </div>
       </div>
-    </Form>
+    </div>
   );
 }

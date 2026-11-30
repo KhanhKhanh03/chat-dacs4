@@ -1,4 +1,4 @@
-import { useState, useMemo, useCallback } from 'react';
+import { useState, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { message as antdMessage } from 'antd';
 import ChatSidebar from '../components/chat/ChatSidebar';
@@ -19,12 +19,10 @@ export default function ChatPage() {
   const {
     activeConversation,
     openConversation,
-    closeConversation,
     fetchConversations,
   } = useChat();
 
   // ==================== LOCAL STATE ====================
-  // Mặc định đóng cột phải (theo yêu cầu của bạn)
   const [isRightPanelOpen, setIsRightPanelOpen] = useState(false);
   const [isCreateGroupOpen, setIsCreateGroupOpen] = useState(false);
 
@@ -60,7 +58,7 @@ export default function ChatPage() {
         _id: partnerId,
         name: displayName,
         fullName: displayName,
-        avatar: partnerUser.avatar && partnerUser.avatar !== 'none' ? partnerUser.avatar : null,
+        avatar: null, // Ép về null để ChatWindow gọi API
         email: partnerUser.email,
         phone: partnerUser.phone,
         department: partnerUser.department,
@@ -80,14 +78,9 @@ export default function ChatPage() {
   const chatPartner = getChatPartner(activeConversation);
 
   // ==================== HANDLERS ====================
-    const handleSelectConversation = (conv) => {
-    // 1. Nếu click lại đúng cuộc trò chuyện đang mở -> Bỏ qua
+  const handleSelectConversation = (conv) => {
     if (activeConversation?._id === conv._id) return;
-    
-    // 2. Mở conversation mới (Context sẽ tự xử lý setActive và gọi API lấy tin nhắn)
     openConversation(conv);
-    
-    // 3. Đảm bảo đóng cột phải khi đổi cuộc trò chuyện
     setIsRightPanelOpen(false);
   };
 
@@ -105,18 +98,17 @@ export default function ChatPage() {
 
   // ==================== RENDER ====================
   return (
-    <div className="flex h-full bg-white overflow-hidden">
-      {/* ================= CỘT TRÁI ================= */}
+    <div className="flex h-full w-full bg-white overflow-hidden">
+      
+      {/* ================= CỘT TRÁI (SIDEBAR) ================= */}
       <ChatSidebar
         activeConversation={activeConversation}
         onSelectConversation={handleSelectConversation}
         onCreateGroup={() => setIsCreateGroupOpen(true)}
       />
 
-      {/* ================= CỘT GIỮA & CỘT PHẢI (Bọc trong div flex-1) ================= */}
-      <div className="flex-1 flex h-full overflow-hidden">
-        
-        {/* CỘT GIỮA */}
+      {/* ================= CỘT GIỮA (CHAT WINDOW) ================= */}
+      <div className="flex-1 flex h-full min-w-0 overflow-hidden">
         <ChatWindow
           conversation={activeConversation}
           chatPartner={chatPartner}
@@ -124,19 +116,19 @@ export default function ChatPage() {
           onToggleRightPanel={() => setIsRightPanelOpen((v) => !v)}
           isRightPanelOpen={isRightPanelOpen}
         />
-
-        {/* CỘT PHẢI */}
-        {activeConversation && isRightPanelOpen && (
-          <div className="animate-in slide-in-from-right duration-200 h-full flex-shrink-0">
-            <ConversationInfo
-              conversation={activeConversation}
-              chatPartner={chatPartner}
-              onClose={() => setIsRightPanelOpen(false)}
-              onOpenProfile={handleOpenProfile}
-            />
-          </div>
-        )}
       </div>
+
+      {/* ================= CỘT PHẢI (CONVERSATION INFO) ================= */}
+      {activeConversation && isRightPanelOpen && (
+        <div className="animate-in slide-in-from-right duration-200 h-full flex-shrink-0 border-l border-gray-200">
+          <ConversationInfo
+            conversation={activeConversation}
+            chatPartner={chatPartner}
+            onClose={() => setIsRightPanelOpen(false)}
+            onOpenProfile={handleOpenProfile}
+          />
+        </div>
+      )}
 
       {/* ================= MODAL TẠO GROUP ================= */}
       <CreateGroupModal
