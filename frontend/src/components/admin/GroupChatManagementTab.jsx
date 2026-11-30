@@ -202,10 +202,10 @@ export default function GroupChatManagementTab() {
     return getGroupMembers(group).length;
   };
 
-  // Hàm xử lý URL ảnh
-  const getImageUrl = (url) => {
-    if (!url || url === 'none') return null;
-    return url.startsWith('data:') ? url : `http://localhost:5000${url}`;
+  // ⭐ HÀM LẤY ẢNH QUA API GIẢI MÃ (Dùng cho User)
+  const getImageUrl = (userId, type = 'avatar') => {
+    if (!userId) return null;
+    return `http://localhost:5000/api/users/${userId}/image/${type}?t=${new Date().getTime()}`;
   };
 
   // === BỘ LỌC KẾT HỢP: TYPE + SEARCH ===
@@ -231,7 +231,8 @@ export default function GroupChatManagementTab() {
       render: (text, record) => (
         <div className="flex items-center gap-3">
           {record.avatar && record.avatar !== 'none' ? (
-            <Avatar src={getImageUrl(record.avatar)} shape="square" size="large" className="border-2 border-black" />
+            // ⭐ Ảnh group có thể là Base64 hoặc URL, dùng trực tiếp
+            <Avatar src={record.avatar} shape="square" size="large" className="border-2 border-black" />
           ) : (
             <Avatar shape="square" size="large" className="bg-brand-mint text-black font-bold border-2 border-black">
               {text ? text.charAt(0) : 'G'}
@@ -279,7 +280,8 @@ export default function GroupChatManagementTab() {
             <Avatar.Group maxCount={3} size="small">
               {members.map(m => (
                 <Tooltip key={m._id} title={m.fullName}>
-                  <Avatar src={getImageUrl(m.avatar)} className="bg-gray-300 text-black">
+                  {/* ⭐ SỬA: Dùng getImageUrl(m._id) cho avatar user */}
+                  <Avatar src={getImageUrl(m._id, 'avatar')} className="bg-gray-300 text-black">
                     {m.fullName?.charAt(0)}
                   </Avatar>
                 </Tooltip>
@@ -459,7 +461,8 @@ export default function GroupChatManagementTab() {
                 <span className="text-xs font-bold text-gray-500 mb-2">Current Avatar</span>
                 {editingGroup.avatar && editingGroup.avatar !== 'none' ? (
                   <div className="relative">
-                    <Avatar src={getImageUrl(editingGroup.avatar)} size={64} shape="square" />
+                    {/* ⭐ SỬA: Group avatar dùng trực tiếp Base64 hoặc URL */}
+                    <Avatar src={editingGroup.avatar} size={64} shape="square" />
                     <Button danger size="small" type="primary" shape="circle" icon={<DeleteFilled />} className="absolute -top-2 -right-2" onClick={() => { form.setFieldValue('avatar', 'none'); setEditingGroup({...editingGroup, avatar: 'none'}); }} />
                   </div>
                 ) : <span className="text-gray-400 italic text-sm">None</span>}

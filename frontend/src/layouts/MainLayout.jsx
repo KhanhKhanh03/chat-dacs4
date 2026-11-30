@@ -21,14 +21,12 @@ export default function MainLayout() {
   const { totalUnread, createGroup, fetchConversations } = useChat();
 
   // ==================== THEME ====================
-  // Đọc theme từ localStorage trước, fallback user.theme, mặc định light
   const [isDarkMode, setIsDarkMode] = useState(() => {
     const saved = localStorage.getItem('theme');
     if (saved) return saved === 'dark';
     return user?.theme === 'dark';
   });
 
-  // Áp dụng theme vào document + lưu localStorage
   useEffect(() => {
     const root = document.documentElement;
     if (isDarkMode) {
@@ -40,21 +38,17 @@ export default function MainLayout() {
     }
   }, [isDarkMode]);
 
-  // Đồng bộ theme từ user khi login (nếu localStorage chưa có)
   useEffect(() => {
     if (user?.theme && !localStorage.getItem('theme')) {
       setIsDarkMode(user.theme === 'dark');
     }
   }, [user]);
 
-  // Toggle theme + lưu vào DB (theo yêu cầu: logout/login vẫn giữ)
   const handleToggleTheme = async (checked) => {
     setIsDarkMode(checked);
     try {
-      // Endpoint PUT /auth/theme — lưu theme vào DB
       await chatApi.updateTheme?.(checked ? 'dark' : 'light');
     } catch (err) {
-      // Không chặn UX nếu API lỗi — localStorage vẫn giữ
       console.warn('Không thể lưu theme vào DB:', err);
     }
   };
@@ -64,9 +58,7 @@ export default function MainLayout() {
 
   const handleGroupCreated = (conversation) => {
     setIsCreateGroupOpen(false);
-    // Refresh danh sách chat để nhóm mới xuất hiện
     fetchConversations?.();
-    // Chuyển sang trang chat
     navigate('/chat');
   };
 
@@ -74,6 +66,13 @@ export default function MainLayout() {
   const handleLogout = () => {
     logout();
     navigate('/login');
+  };
+
+  // ==================== HELPERS ====================
+  // ⭐ Hàm lấy URL ảnh qua API giải mã (dùng cho user)
+  const getImageUrl = (id, type = 'avatar') => {
+    if (!id) return null;
+    return `http://localhost:5000/api/users/${id}/image/${type}?t=${new Date().getTime()}`;
   };
 
   // ==================== MENU ====================
@@ -236,13 +235,13 @@ export default function MainLayout() {
               arrow
             >
               <div className="flex items-center gap-2 cursor-pointer hover:bg-gray-100 py-1 px-2 rounded-lg transition">
-                {user?.avatar && user.avatar !== 'none' ? (
-                  <Avatar src={user.avatar} className="border-2 border-black" />
-                ) : (
-                  <Avatar className="bg-brand-mint text-black border-2 border-black font-bold">
-                    {user?.fullName?.charAt(0) || 'U'}
-                  </Avatar>
-                )}
+                {/* ⭐ SỬA: Sử dụng API giải mã ảnh thay vì user.avatar */}
+                <Avatar 
+                  src={getImageUrl(user?._id, 'avatar')} 
+                  className="border-2 border-black"
+                >
+                  {user?.fullName?.charAt(0) || 'U'}
+                </Avatar>
                 <span
                   className={`text-sm font-bold hidden md:block ${
                     isDarkMode ? 'text-gray-200' : 'text-black'

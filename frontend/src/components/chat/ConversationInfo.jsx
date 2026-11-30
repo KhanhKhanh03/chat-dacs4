@@ -9,7 +9,7 @@ import { useChat } from '../../contexts/ChatContext';
 import { useAuth } from '../../contexts/AuthContext';
 import { useSocket } from '../../contexts/SocketContext';
 import chatApi from '../../api/chatApi';
-import axiosClient from '../../api/axiosClient'; // ⭐ Thêm import này để tải ảnh an toàn
+import axiosClient from '../../api/axiosClient';
 import ImagePreviewModal from './ImagePreviewModal';
 import dayjs from 'dayjs';
 
@@ -25,7 +25,6 @@ const SafeImage = ({ messageId, fileName, onClick }) => {
     let isMounted = true;
     setLoading(true);
     
-    // Gọi API lấy ảnh (kèm token) dưới dạng blob
     axiosClient.get(`/chat/images/${messageId}`, { responseType: 'blob' })
       .then((res) => {
         if (!isMounted) return;
@@ -73,7 +72,6 @@ const SafeImage = ({ messageId, fileName, onClick }) => {
   );
 };
 
-
 /**
  * ConversationInfo — Cột phải hiển thị thông tin conversation
  */
@@ -101,6 +99,7 @@ export default function ConversationInfo({
   const [newGroupName, setNewGroupName] = useState('');
   const [newManagerId, setNewManagerId] = useState('');
   const [uploadingAvatar, setUploadingAvatar] = useState(false);
+  const [avatarImgError, setAvatarImgError] = useState(false);
 
   const avatarInputRef = useRef(null);
 
@@ -163,6 +162,7 @@ export default function ConversationInfo({
       const res = await chatApi.updateGroupAvatar(convId, file);
       const newAvatar = res?.data?.avatar || res?.data?.conversation?.avatar;
       updateConversationLocal(convId, { avatar: newAvatar });
+      setAvatarImgError(false);
       antdMessage.success('Đã đổi avatar nhóm');
     } catch {
       antdMessage.error('Đổi avatar thất bại');
@@ -230,10 +230,22 @@ export default function ConversationInfo({
     }
   };
 
+  // Hàm lấy URL ảnh: Group lấy Base64, User gọi API
+  const getUserImageUrl = (userId) => {
+    if (!userId) return null;
+    return `http://localhost:5000/api/users/${userId}/image/avatar`;
+  };
+
   const getImageUrl = (url) => {
     if (!url || url === 'none') return null;
     return url.startsWith('data:') || url.startsWith('http') ? url : `http://localhost:5000${url}`;
   };
+
+  // Xác định URL ảnh cho header
+  const isUserChat = !isGroup && !isCompany;
+  const headerAvatarUrl = isUserChat 
+    ? getUserImageUrl(chatPartner?._id) 
+    : (conversation?.avatar && conversation.avatar !== 'none' ? getImageUrl(conversation.avatar) : null);
 
   // ==================== RENDER TABS CONTENT ====================
   const mediaTabContent = (type) => {
@@ -255,7 +267,6 @@ export default function ConversationInfo({
       );
     }
 
-    // ⭐ SỬA LẠI PHẦN HIỂN THỊ ẢNH
     if (type === 'images') {
       return (
         <div className="grid grid-cols-3 gap-2 p-3">
@@ -305,7 +316,6 @@ export default function ConversationInfo({
       );
     }
 
-    // Render Files
     return (
       <div className="p-3 space-y-2">
         {list.map((m) => (
@@ -349,13 +359,14 @@ export default function ConversationInfo({
       <div className="flex flex-col items-center pt-6 px-4 text-center flex-shrink-0 border-b border-gray-100 pb-4">
         <div className="relative group">
           <div
-            className={`${(!isGroup && !isCompany) ? 'cursor-pointer hover:scale-105' : ''} transition-transform`}
-            onClick={() => (!isGroup && !isCompany) && onOpenProfile?.(chatPartner)}
+            className={`${isUserChat ? 'cursor-pointer hover:scale-105' : ''} transition-transform`}
+            onClick={() => isUserChat && onOpenProfile?.(chatPartner)}
           >
-            {chatPartner.avatar && chatPartner.avatar !== 'none' ? (
+            {headerAvatarUrl && !avatarImgError ? (
               <img
-                src={getImageUrl(chatPartner.avatar)}
-                alt={chatPartner.name}
+                src={headerAvatarUrl}
+                alt={chatPartner.name || chatPartner.fullName}
+                onError={() => setAvatarImgError(true)}
                 className="w-24 h-24 rounded-full object-cover mb-3 border-4 border-white shadow-lg bg-gray-100"
               />
             ) : (
@@ -366,7 +377,7 @@ export default function ConversationInfo({
           </div>
 
           {/* Chấm xanh online */}
-          {!isGroup && !isCompany && (
+          {isUserChat && (
             <span className={`absolute bottom-4 right-1 w-5 h-5 rounded-full border-2 border-white ${chatPartner.isOnline ? 'bg-green-500' : 'bg-gray-400'}`} />
           )}
 
@@ -389,7 +400,6 @@ export default function ConversationInfo({
           <h3 className="font-bold text-lg text-black leading-tight text-center">
             {chatPartner.name || chatPartner.fullName || 'Người dùng'}
           </h3>
-          {/* Nút đổi tên nhóm */}
           {isGroup && (
             <Tooltip title="Đổi tên nhóm">
               <button
@@ -405,7 +415,7 @@ export default function ConversationInfo({
           )}
         </div>
 
-        {(!isGroup && !isCompany) ? (
+        {isUserChat ? (
           <div className="flex flex-col items-center mt-1">
             <p className="text-sm text-gray-500 font-semibold">{chatPartner.department?.name || 'Employee'}</p>
             <p className={`text-xs font-bold mt-1 ${chatPartner.isOnline ? 'text-green-600' : 'text-gray-400'}`}>
@@ -447,7 +457,6 @@ export default function ConversationInfo({
 
       {/* TABS: FILE | ẢNH | LINK */}
       <div className="flex-1 flex flex-col min-h-0 border-t border-gray-200">
-        {/* Thanh Tab tự custom bằng Grid để căn đều 3 cột */}
         <div className="grid grid-cols-3 border-b border-gray-200 bg-gray-50 flex-shrink-0">
           {[
             { key: 'files', label: 'File', icon: <FileText className="w-5 h-5" /> },
@@ -468,7 +477,6 @@ export default function ConversationInfo({
           ))}
         </div>
 
-        {/* Nội dung Tab */}
         <div className="flex-1 overflow-y-auto custom-scrollbar bg-white">
           {mediaTabContent(activeTab)}
         </div>
@@ -490,17 +498,21 @@ export default function ConversationInfo({
             const isManagerMember = m.role === 'manager';
             
             const canKick = isGroup && isCreator && !isMe && !isManagerMember;
+            const memberAvatarUrl = getUserImageUrl(uid);
 
             return (
               <div key={uid} className="flex items-center gap-3 p-2 rounded-lg hover:bg-gray-50">
                 <div className="relative">
-                  {u.avatar && u.avatar !== 'none' ? (
-                    <img src={getImageUrl(u.avatar)} className="w-9 h-9 rounded-full object-cover border border-gray-200" />
-                  ) : (
-                    <div className="w-9 h-9 rounded-full bg-brand-mint text-black flex items-center justify-center font-bold">
-                      {u.fullName?.charAt(0) || <User className="w-4 h-4" />}
-                    </div>
-                  )}
+                  {memberAvatarUrl ? (
+                    <img 
+                      src={memberAvatarUrl} 
+                      onError={(e) => { e.target.style.display = 'none'; e.target.nextSibling.style.display = 'flex'; }}
+                      className="w-9 h-9 rounded-full object-cover border border-gray-200" 
+                    />
+                  ) : null}
+                  <div className={`w-9 h-9 rounded-full bg-brand-mint text-black flex items-center justify-center font-bold ${memberAvatarUrl ? 'hidden' : 'flex'}`}>
+                    {u.fullName?.charAt(0) || <User className="w-4 h-4" />}
+                  </div>
                   {isUserOnline(uid) && (
                     <span className="absolute bottom-0 right-0 w-2.5 h-2.5 rounded-full bg-green-500 border border-white" />
                   )}
@@ -536,7 +548,6 @@ export default function ConversationInfo({
           })}
         </div>
 
-        {/* Nút chuyển quyền */}
         {isGroup && isManager && (
           <button
             onClick={() => {
@@ -572,6 +583,8 @@ export default function ConversationInfo({
             .map((m) => {
               const u = m.user || {};
               const uid = u._id || m.user || m._id;
+              const memberAvatarUrl = getUserImageUrl(uid);
+
               return (
                 <div
                   key={uid}
@@ -582,13 +595,16 @@ export default function ConversationInfo({
                       : 'hover:bg-gray-50 border-transparent'
                   }`}
                 >
-                  {u.avatar && u.avatar !== 'none' ? (
-                    <img src={getImageUrl(u.avatar)} className="w-8 h-8 rounded-full object-cover" />
-                  ) : (
-                    <div className="w-8 h-8 rounded-full bg-gray-200 flex items-center justify-center font-bold text-xs">
-                      {u.fullName?.charAt(0)}
-                    </div>
-                  )}
+                  {memberAvatarUrl ? (
+                    <img 
+                      src={memberAvatarUrl} 
+                      onError={(e) => { e.target.style.display = 'none'; e.target.nextSibling.style.display = 'flex'; }}
+                      className="w-8 h-8 rounded-full object-cover" 
+                    />
+                  ) : null}
+                  <div className={`w-8 h-8 rounded-full bg-gray-200 flex items-center justify-center font-bold text-xs ${memberAvatarUrl ? 'hidden' : 'flex'}`}>
+                    {u.fullName?.charAt(0)}
+                  </div>
                   <span className="text-sm font-bold">{u.fullName}</span>
                 </div>
               );

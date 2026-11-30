@@ -44,6 +44,22 @@ const TaskCard = ({ task, onOpenDetail }) => {
   const isDoneOnTime = task.status === 'done' && task.doneStatus === 'on_time';
   const isCreatorLateInReview = task.status === 'review' && new Date() > new Date(task.deadline);
 
+  // Hàm lấy URL avatar cho assignee
+  const getAssigneeAvatar = (assignee) => {
+    if (!assignee) return null;
+    // Nếu là user (có employeeId), gọi API giải mã
+    if (assignee.employeeId) {
+      return `http://localhost:5000/api/users/${assignee._id}/image/avatar`;
+    }
+    // Nếu là group/department, dùng avatar Base64 trực tiếp (nếu có)
+    if (assignee.avatar && assignee.avatar !== 'none') {
+      return assignee.avatar;
+    }
+    return null;
+  };
+
+  const avatarUrl = getAssigneeAvatar(task.assignee);
+
   return (
     <div ref={setNodeRef} style={style} {...attributes} {...listeners} onClick={() => onOpenDetail(task)}
       className={`bg-white p-4 rounded-xl shadow-sm border border-gray-200 hover:shadow-md transition-shadow mb-3 relative group ${isDragging ? 'z-50 ring-2 ring-black' : ''}`}>
@@ -115,17 +131,17 @@ const TaskCard = ({ task, onOpenDetail }) => {
         </div>
         {/* AVATAR THẬT CỦA USER */}
         <div className="flex items-center gap-1.5 bg-brand-gray pl-1 pr-2 py-1 rounded-full border border-gray-200">
-          {task.assignee?.avatar && task.assignee.avatar !== 'none' ? (
+          {avatarUrl ? (
             <img 
-              src={task.assignee.avatar} 
+              src={avatarUrl} 
               alt={assigneeInitial} 
+              onError={(e) => { e.target.style.display = 'none'; e.target.nextSibling.style.display = 'flex'; }}
               className="w-5 h-5 rounded-full object-cover border border-gray-300" 
             />
-          ) : (
-            <div className="w-5 h-5 rounded-full bg-black text-brand-mint flex items-center justify-center text-[9px] font-bold">
-              {assigneeInitial}
-            </div>
-          )}
+          ) : null}
+          <div className={`w-5 h-5 rounded-full bg-black text-brand-mint flex items-center justify-center text-[9px] font-bold ${avatarUrl ? 'hidden' : 'flex'}`}>
+            {assigneeInitial}
+          </div>
           <span className="text-[10px] font-bold text-black max-w-[60px] truncate">{assigneeLabel.split(' ').pop()}</span>
         </div>
       </div>

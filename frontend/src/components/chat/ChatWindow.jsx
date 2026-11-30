@@ -11,6 +11,12 @@ import { useSocket } from '../../contexts/SocketContext';
 import { useAuth } from '../../contexts/AuthContext';
 import chatApi from '../../api/chatApi';
 
+// HÀM LẤY URL ẢNH QUA API GIẢI MÃ
+const getUserImageUrl = (userId) => {
+  if (!userId) return null;
+  return `http://localhost:5000/api/users/${userId}/image/avatar`;
+};
+
 export default function ChatWindow({
   conversation,
   chatPartner,
@@ -26,7 +32,7 @@ export default function ChatWindow({
     sendMessage,
     sendFile,
     loadMoreMessages,
-    markConversationRead, // <-- Lấy hàm này từ Context
+    markConversationRead,
   } = useChat();
 
   // ==================== LOCAL STATE ====================
@@ -43,14 +49,11 @@ export default function ChatWindow({
   const [loadingMore, setLoadingMore] = useState(false);
   const [showEmoji, setShowEmoji] = useState(false);
 
-  // State cho Reply
   const [replyingTo, setReplyingTo] = useState(null);
 
-  // State cho Ghim tin nhắn
   const [pinnedMessages, setPinnedMessages] = useState([]);
   const [showPinnedModal, setShowPinnedModal] = useState(false);
 
-  // State cho AI
   const [isSummarizing, setIsSummarizing] = useState(false);
   const [summaryModalOpen, setSummaryModalOpen] = useState(false);
   const [summaryText, setSummaryText] = useState('');
@@ -64,7 +67,6 @@ export default function ChatWindow({
   const typingTimeoutRef = useRef(null);
   const emojiPickerRef = useRef(null); 
   const prevMessageCount = useRef(0);
-  // Lưu ID tin nhắn chưa đọc đã kích hoạt đánh dấu đọc để tránh gọi lặp.
   const readTriggeredRef = useRef(null);
 
   const convId = conversation?._id;
@@ -107,8 +109,6 @@ export default function ChatWindow({
     const handleNewMessage = (message) => {
       const senderId = message.senderId?._id || message.senderId || message.sender?._id;
       if (String(senderId) !== String(currentUser?._id)) {
-        // Chỉ xác nhận đã nhận tin. Không đánh dấu đã đọc ngay khi tin vừa đến.
-        // Việc đánh dấu đã đọc được xử lý khi tin chưa đọc đầu tiên thực sự hiển thị.
         socket.emit('message:delivered', {
           conversationId: convId,
           messageId: message._id
@@ -184,7 +184,7 @@ export default function ChatWindow({
     }) || null;
   }, [convId, messages, conversation, currentUser]);
 
-  // ==================== ĐÁNH DẤU ĐỌC KHI TIN ĐẦU TIÊN THỰC SỰ HIỂN THỊ ====================
+  // ==================== ĐÁNH DẤU ĐỌC ====================
   useEffect(() => {
     if (
       !convId ||
@@ -198,8 +198,6 @@ export default function ChatWindow({
     }
 
     const unreadMessageId = String(firstUnreadMessage._id);
-
-    // Tránh gọi API nhiều lần cho cùng một tin nhắn.
     if (readTriggeredRef.current === unreadMessageId) return;
 
     const observer = new IntersectionObserver(
@@ -209,9 +207,6 @@ export default function ChatWindow({
 
         readTriggeredRef.current = unreadMessageId;
         observer.disconnect();
-
-        // Chỉ đánh dấu đã đọc sau khi ít nhất 50% phần tử tin nhắn đầu tiên
-        // nằm trong vùng nhìn thấy của khung chat.
         markConversationRead(convId);
       },
       {
@@ -261,7 +256,6 @@ export default function ChatWindow({
     setShowJumpToUnread(!!firstUnreadMessage);
   }, [firstUnreadMessage]);
 
-  // Reset state khi đổi conversation
   useEffect(() => {
     setIsSearchOpen(false);
     setSearchMessageText('');
@@ -340,9 +334,6 @@ export default function ChatWindow({
 
   const handleScroll = async (e) => {
     const { scrollTop } = e.target;
-
-    // Chỉ tải tin nhắn cũ khi cuộn lên đầu danh sách.
-    // Không đánh dấu đã đọc chỉ vì user cuộn xuống cuối khung chat.
     if (scrollTop <= 0 && convId && !loadingMore) {
       setLoadingMore(true);
       try {
@@ -355,8 +346,6 @@ export default function ChatWindow({
 
   const jumpToFirstUnread = () => {
     if (firstUnreadRef.current) {
-      // Chỉ cuộn đến tin chưa đọc. IntersectionObserver sẽ xác nhận
-      // khi tin đó thực sự xuất hiện trong vùng nhìn thấy.
       firstUnreadRef.current.scrollIntoView({
         behavior: 'smooth',
         block: 'center'
@@ -397,7 +386,7 @@ export default function ChatWindow({
     if (!searchMessageText.trim()) return antdMessage.warning('Vui lòng nhập câu hỏi!');
     setIsAiSearching(true);
     setAiSearchAnswer(null);
-    setMatchIndices([]); // Tắt tìm kiếm từ khóa cơ bản khi dùng AI
+    setMatchIndices([]);
     try {
       const res = await chatApi.smartSearch(convId, searchMessageText);
       setAiSearchAnswer(res.data.answer);
@@ -415,6 +404,11 @@ export default function ChatWindow({
   const partnerOnline = chatPartner?.isGroup ? true : partnerId ? isUserOnline(partnerId) : false;
   const displayName = chatPartner?.name || chatPartner?.fullName || 'Người dùng';
 
+  // Lấy URL avatar cho header
+  const headerAvatarUrl = chatPartner?.isGroup 
+    ? (chatPartner.avatar && chatPartner.avatar !== 'none' ? getImageUrl(chatPartner.avatar) : null)
+    : getUserImageUrl(chatPartner?._id);
+
   return (
     <div className="flex-1 flex flex-col min-w-0 bg-brand-gray relative">
       {/* ================= HEADER ================= */}
@@ -425,13 +419,21 @@ export default function ChatWindow({
               className={`relative ${!chatPartner?.isGroup ? 'cursor-pointer' : ''}`}
               onClick={() => !chatPartner?.isGroup && onOpenProfile?.(chatPartner)}
             >
-              {chatPartner?.avatar ? (
-                <img src={getImageUrl(chatPartner.avatar)} className="w-10 h-10 rounded-full object-cover border-2 border-black" />
-              ) : (
-                <div className="w-10 h-10 rounded-full bg-brand-mint text-black flex items-center justify-center font-bold border-2 border-black text-lg">
-                  {chatPartner?.isGroup ? <Users className="w-5 h-5" /> : displayName.charAt(0).toUpperCase()}
-                </div>
-              )}
+              {/* SỬ DỤNG API CHO USER, BASE64 CHO GROUP */}
+              {headerAvatarUrl ? (
+                <img 
+                  src={headerAvatarUrl} 
+                  alt={displayName}
+                  onError={(e) => { e.target.style.display = 'none'; e.target.nextSibling.style.display = 'flex'; }}
+                  className="w-10 h-10 rounded-full object-cover border-2 border-black bg-white" 
+                />
+              ) : null}
+              
+              {/* Fallback */}
+              <div className={`w-10 h-10 rounded-full bg-brand-mint text-black flex items-center justify-center font-bold border-2 border-black text-lg ${headerAvatarUrl ? 'hidden' : 'flex'}`}>
+                {chatPartner?.isGroup ? <Users className="w-5 h-5" /> : displayName.charAt(0).toUpperCase()}
+              </div>
+
               {!chatPartner?.isGroup && (
                 <span className={`absolute bottom-0 right-0 w-3 h-3 rounded-full border-2 border-white ${partnerOnline ? 'bg-green-500' : 'bg-gray-400'}`} />
               )}
@@ -512,7 +514,7 @@ export default function ChatWindow({
                 value={searchMessageText}
                 onChange={(e) => {
                   setSearchMessageText(e.target.value);
-                  if (aiSearchAnswer) setAiSearchAnswer(null); // Reset AI answer khi gõ lại
+                  if (aiSearchAnswer) setAiSearchAnswer(null);
                 }}
                 prefix={<Search className="w-4 h-4 text-gray-400" />}
                 allowClear
@@ -545,7 +547,6 @@ export default function ChatWindow({
               )}
             </div>
 
-            {/* KẾT QUẢ AI SEARCH */}
             {aiSearchAnswer && (
               <div className="bg-purple-50 border border-purple-200 rounded-lg p-3 text-sm text-gray-800 animate-in fade-in slide-in-from-top-2">
                 <p className="font-bold text-purple-700 flex items-center gap-1.5 mb-1">
@@ -617,7 +618,6 @@ export default function ChatWindow({
       {/* ================= INPUT ================= */}
       <div className="p-4 bg-white border-t border-gray-200 flex-shrink-0 relative">
         
-        {/* KHUNG TRẢ LỜI TIN NHẮN */}
         {replyingTo && (
           <div className="mb-2 flex items-center gap-2 bg-blue-50 border-l-4 border-blue-500 px-3 py-2 rounded-r-lg shadow-sm">
             <div className="flex-1 min-w-0">
@@ -637,7 +637,6 @@ export default function ChatWindow({
           </div>
         )}
 
-        {/* File đính kèm preview */}
         {pendingFile && (
           <div className="mb-2 flex items-center gap-2 bg-brand-gray px-3 py-2 rounded-lg text-sm">
             <Paperclip className="w-4 h-4" />
@@ -656,7 +655,6 @@ export default function ChatWindow({
             className="flex-1 bg-transparent outline-none text-sm text-black placeholder-gray-500 font-medium" disabled={uploading}
           />
           
-          {/* NÚT EMOJI */}
           <div className="relative flex items-center" ref={emojiPickerRef}>
             <button 
               onClick={() => setShowEmoji(!showEmoji)} 

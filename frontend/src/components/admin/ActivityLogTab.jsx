@@ -66,10 +66,10 @@ export default function ActivityLogTab() {
     fetchData();
   }, []);
 
-  // Hàm xử lý URL ảnh
-  const getImageUrl = (url) => {
-    if (!url || url === 'none') return null;
-    return url.startsWith('data:') ? url : `http://localhost:5000${url}`;
+  // ⭐ SỬA: Hàm lấy ảnh qua API giải mã (nhận userId thay vì url)
+  const getImageUrl = (userId, type = 'avatar') => {
+    if (!userId) return null;
+    return `http://localhost:5000/api/users/${userId}/image/${type}?t=${new Date().getTime()}`;
   };
 
   // Lấy danh sách các Action duy nhất để làm bộ lọc
@@ -117,7 +117,8 @@ export default function ActivityLogTab() {
       render: (_, r) => (
         <div className="flex items-center gap-3">
           {r.userId?.avatar && r.userId.avatar !== 'none' ? (
-            <Avatar src={getImageUrl(r.userId.avatar)} size="small" />
+            // ⭐ SỬA: Gọi getImageUrl với userId
+            <Avatar src={getImageUrl(r.userId._id, 'avatar')} size="small" />
           ) : (
             <Avatar size="small" className="bg-gray-300 text-black font-bold">
               {r.userId?.fullName?.charAt(0) || 'S'}
@@ -295,7 +296,7 @@ export default function ActivityLogTab() {
           dataSource={filteredLogs} 
           rowKey="_id" 
           loading={loading}
-          pagination={{ pageSize: 20, showSizeChanger: false }} // Phân trang 20
+          pagination={{ pageSize: 20, showSizeChanger: false }}
           className="border border-gray-100 rounded-xl overflow-hidden"
         />
       )}

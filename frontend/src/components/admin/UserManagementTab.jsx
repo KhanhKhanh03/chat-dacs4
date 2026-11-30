@@ -43,6 +43,13 @@ export default function UserManagementTab() {
     }
   };
 
+  // ⭐ HÀM LẤY URL ẢNH QUA API GIẢI MÃ
+  const getImageUrl = (userId, type) => {
+    if (!userId) return null;
+    // Thêm ?t=Date.now() để tránh trình duyệt cache ảnh cũ khi vừa cập nhật
+    return `http://localhost:5000/api/users/${userId}/image/${type}?t=${new Date().getTime()}`;
+  };
+
   // Hàm kiểm tra định dạng và dung lượng ảnh trước khi upload
   const beforeUpload = (file) => {
     const isJpgOrPng = file.type === 'image/jpeg' || file.type === 'image/png';
@@ -66,11 +73,12 @@ export default function UserManagementTab() {
         ...user,
         departmentId: user.department?._id,
         dob: user.dob ? dayjs(user.dob) : null,
-        avatar: user.avatar,
-        coverImage: user.coverImage,
+        // Nếu có ảnh (avatar khác 'none') thì hiển thị file list với URL từ API
+        avatar: user.avatar && user.avatar !== 'none' ? [{ uid: '-1', name: 'avatar.png', status: 'done', url: getImageUrl(user._id, 'avatar') }] : [],
+        coverImage: user.coverImage && user.coverImage !== 'none' ? [{ uid: '-2', name: 'cover.png', status: 'done', url: getImageUrl(user._id, 'cover') }] : [],
       });
     } else {
-      form.setFieldsValue({ avatar: 'none', coverImage: 'none' });
+      form.setFieldsValue({ avatar: [], coverImage: [] });
     }
     setIsModalVisible(true);
   };
@@ -95,25 +103,21 @@ export default function UserManagementTab() {
       }
 
       // XỬ LÝ ẢNH
-      const avatarFileList = values.avatar?.fileList || [];
-      if (avatarFileList.length > 0) {
-        const file = avatarFileList[0].originFileObj;
-        if (file) formData.append('avatar', file);
-      } else if (values.avatar === 'none') {
+      const avatarFileList = values.avatar || [];
+      if (avatarFileList.length > 0 && avatarFileList[0].originFileObj) {
+        formData.append('avatar', avatarFileList[0].originFileObj);
+      } else if (avatarFileList.length === 0) {
         formData.append('avatar', 'none');
       }
 
-      const coverFileList = values.coverImage?.fileList || [];
-      if (coverFileList.length > 0) {
-        const file = coverFileList[0].originFileObj;
-        if (file) formData.append('coverImage', file);
-      } else if (values.coverImage === 'none') {
+      const coverFileList = values.coverImage || [];
+      if (coverFileList.length > 0 && coverFileList[0].originFileObj) {
+        formData.append('coverImage', coverFileList[0].originFileObj);
+      } else if (coverFileList.length === 0) {
         formData.append('coverImage', 'none');
       }
 
-      const config = { 
-        headers: { 'Content-Type': 'multipart/form-data' } 
-      };
+      const config = { headers: { 'Content-Type': 'multipart/form-data' } };
 
       if (editingUser) {
         await axiosClient.put(`/admin/users/${editingUser._id}`, formData, config);
@@ -132,7 +136,9 @@ export default function UserManagementTab() {
   // Lock / Unlock account
   const toggleStatus = async (id) => {
     try {
-      await axiosClient.patch(`/admin/users/${id}/lock`);
+      const user = users.find(u => u._id === id);
+      const isLocking = user.status === 'active';
+      await axiosClient.put(`/admin/users/${id}/lock`, { locked: isLocking });
       message.success('User status updated successfully!');
       fetchData();
     } catch (err) {
@@ -143,7 +149,7 @@ export default function UserManagementTab() {
   // Delete User
   const handleDeleteUser = async (id) => {
     try {
-      await axiosClient.delete(`/admin/users/${id}`);
+      await axiosClient.delete(`/admin/users/${id}?hard=true`);
       message.success('User deleted successfully!');
       fetchData();
     } catch (err) {
@@ -179,13 +185,6 @@ export default function UserManagementTab() {
     );
   };
 
-  // Xử lý URL hiển thị ảnh
-  const getImageUrl = (url) => {
-    if (!url || url === 'none') return null;
-    // Nếu là link base64 cũ thì giữ nguyên, nếu là path mới thì thêm host
-    return url.startsWith('data:') ? url : `http://localhost:5000${url}`;
-  };
-
   // Table Columns
   const columns = [
     {
@@ -194,7 +193,7 @@ export default function UserManagementTab() {
       render: (_, r) => (
         <div className="flex items-center gap-3">
           {r.avatar && r.avatar !== 'none' ? (
-            <Avatar src={getImageUrl(r.avatar)} size="large" className="border-2 border-black" />
+            <Avatar src={getImageUrl(r._id, 'avatar')} size="large" className="border-2 border-black" />
           ) : (
             <Avatar size="large" className="bg-brand-mint text-black font-bold border-2 border-black">
               {r.fullName?.charAt(0)}
@@ -334,7 +333,7 @@ export default function UserManagementTab() {
             {/* Column 1 */}
             <div>
               <Form.Item name="employeeId" label={<span className="font-bold">Employee ID *</span>} rules={[{ required: true, message: 'Please enter Employee ID!' }]}>
-                <Input className="h-10 rounded-lg" />
+                <Input className="h-10 rounded-lg" disabled={!!editingUser} />
               </Form.Item>
               
               <Form.Item name="fullName" label={<span className="font-bold">Full Name *</span>} rules={[{ required: true, message: 'Please enter full name!' }]}>
@@ -407,7 +406,7 @@ export default function UserManagementTab() {
 
           {/* UPLOAD IMAGES */}
           <div className="grid grid-cols-2 gap-4 mt-2">
-            <Form.Item name="avatar" label={<span className="font-bold">Avatar Image (Optional, Max 2MB)</span>}>
+            <Form.Item name="avatar" label={<span className="font-bold">Avatar Image (Optional, Max 2MB)</span>} valuePropName="fileList" getValueFromEvent={(e) => Array.isArray(e) ? e : e?.fileList}>
               <Upload 
                 beforeUpload={beforeUpload} 
                 maxCount={1} 
@@ -417,7 +416,7 @@ export default function UserManagementTab() {
               </Upload>
             </Form.Item>
 
-            <Form.Item name="coverImage" label={<span className="font-bold">Cover Image (Optional, Max 2MB)</span>}>
+            <Form.Item name="coverImage" label={<span className="font-bold">Cover Image (Optional, Max 2MB)</span>} valuePropName="fileList" getValueFromEvent={(e) => Array.isArray(e) ? e : e?.fileList}>
               <Upload 
                 beforeUpload={beforeUpload} 
                 maxCount={1} 
@@ -427,45 +426,6 @@ export default function UserManagementTab() {
               </Upload>
             </Form.Item>
           </div>
-
-          {/* HIỂN THỊ ẢNH CŨ VÀ NÚT XÓA */}
-          {editingUser && (
-            <div className="flex gap-8 mb-4 bg-gray-50 p-4 rounded-xl border border-gray-100">
-              <div className="flex flex-col items-center">
-                <span className="text-xs font-bold text-gray-500 mb-2">Current Avatar</span>
-                {editingUser.avatar && editingUser.avatar !== 'none' ? (
-                  <div className="relative">
-                    <Avatar src={getImageUrl(editingUser.avatar)} size={64} />
-                    <Button 
-                      danger size="small" type="primary" shape="circle" icon={<DeleteFilled />} 
-                      className="absolute -top-2 -right-2"
-                      onClick={() => {
-                        form.setFieldValue('avatar', 'none');
-                        setEditingUser({ ...editingUser, avatar: 'none' });
-                      }}
-                    />
-                  </div>
-                ) : <span className="text-gray-400 italic text-sm">None</span>}
-              </div>
-              
-              <div className="flex flex-col items-center">
-                <span className="text-xs font-bold text-gray-500 mb-2">Current Cover</span>
-                {editingUser.coverImage && editingUser.coverImage !== 'none' ? (
-                  <div className="relative">
-                    <img src={getImageUrl(editingUser.coverImage)} className="h-16 w-32 object-cover rounded-lg border" alt="cover" />
-                    <Button 
-                      danger size="small" type="primary" shape="circle" icon={<DeleteFilled />} 
-                      className="absolute -top-2 -right-2"
-                      onClick={() => {
-                        form.setFieldValue('coverImage', 'none');
-                        setEditingUser({ ...editingUser, coverImage: 'none' });
-                      }}
-                    />
-                  </div>
-                ) : <span className="text-gray-400 italic text-sm">None</span>}
-              </div>
-            </div>
-          )}
 
           <Form.Item name="bio" label={<span className="font-bold">Bio (Optional)</span>}>
             <Input.TextArea rows={3} className="rounded-lg" placeholder="Write a few lines about yourself..." />

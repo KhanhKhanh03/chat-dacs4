@@ -1,6 +1,6 @@
 import { useState, useMemo, useCallback } from 'react';
 import { Search, Users, Shield, Loader2, User } from 'lucide-react';
-import { Empty, message, Modal, Avatar } from 'antd';
+import { Empty, message, Modal } from 'antd';
 import { useChat } from '../../contexts/ChatContext';
 import { useSocket } from '../../contexts/SocketContext';
 import { useAuth } from '../../contexts/AuthContext';
@@ -22,6 +22,12 @@ export default function ChatSidebar({
   const [searchText, setSearchText] = useState('');
   const [filterType, setFilterType] = useState('all'); // all | unread | online
   const [isAdminModalOpen, setIsAdminModalOpen] = useState(false); 
+
+  // HÀM LẤY URL ẢNH QUA API GIẢI MÃ CHO USER
+  const getUserImageUrl = (userId) => {
+    if (!userId) return null;
+    return `http://localhost:5000/api/users/${userId}/image/avatar`;
+  };
 
   // ==================== HELPERS ====================
   const getChatPartner = useCallback(
@@ -45,7 +51,7 @@ export default function ChatSidebar({
         return {
           _id: conv.otherUser._id,
           fullName: conv.otherUser.fullName || 'Người dùng',
-          avatar: conv.otherUser.avatar && conv.otherUser.avatar !== 'none' ? conv.otherUser.avatar : null,
+          avatar: null, 
           role: conv.otherUser.role,
           department: conv.otherUser.department,
           isGroup: false,
@@ -65,7 +71,7 @@ export default function ChatSidebar({
       return {
         _id: partnerId,
         fullName: partnerUser.fullName || partnerMember?.fullName || 'Người dùng',
-        avatar: partnerUser.avatar && partnerUser.avatar !== 'none' ? partnerUser.avatar : null,
+        avatar: null, 
         role: partnerUser.role || partnerMember?.role,
         department: partnerUser.department,
         isGroup: false,
@@ -93,7 +99,6 @@ export default function ChatSidebar({
   const filteredConversations = useMemo(() => {
     let list = [...conversations];
 
-    // ⭐ CHỐNG TRÙNG LẶP CỰC MẠNH TẠI FRONTEND
     const uniqueMap = new Map();
     list.forEach((conv) => {
       const key = (conv.type === 'company' && conv.department) 
@@ -106,7 +111,6 @@ export default function ChatSidebar({
     });
     list = Array.from(uniqueMap.values());
 
-    // 1. Filter theo tab
     if (filterType === 'unread') {
       list = list.filter((c) => (unreadCounts[c._id] || c.unreadCount || 0) > 0);
     }
@@ -118,7 +122,6 @@ export default function ChatSidebar({
       });
     }
 
-    // 2. Search
     if (searchText.trim()) {
       const q = searchText.toLowerCase();
       list = list.filter((c) => {
@@ -127,45 +130,67 @@ export default function ChatSidebar({
       });
     }
 
-    // 3. Sắp xếp
-    
-    // Nhóm 1: Đã có tin nhắn (Mới nhất lên đầu) - Bao gồm cả Phòng ban
     const chattedConvs = list.filter((c) => !!c.lastMessage)
       .sort((a, b) => new Date(b.lastMessageAt || 0) - new Date(a.lastMessageAt || 0));
 
-    // Nhóm 2: Chưa chat (Mặc định)
     const defaultConvs = list.filter((c) => !c.lastMessage);
 
-    // Sắp xếp nhóm chưa chat:
-    // Ưu tiên 1: Phòng ban (company)
-    // Ưu tiên 2: Manager
-    // Ưu tiên 3: Các user khác / Group (theo tên A-Z)
     defaultConvs.sort((a, b) => {
       const pa = getChatPartner(a);
       const pb = getChatPartner(b);
 
-      // 1. Ưu tiên Phòng ban
       if (a.type === 'company' && b.type !== 'company') return -1;
       if (a.type !== 'company' && b.type === 'company') return 1;
 
-      // 2. Ưu tiên Manager
       if (pa?.role === 'manager' && pb?.role !== 'manager') return -1;
       if (pa?.role !== 'manager' && pb?.role === 'manager') return 1;
 
-      // 3. Xếp theo tên A-Z
       return (pa?.fullName || '').localeCompare(pb?.fullName || '');
     });
 
-    // Ghép lại: Các chat đã có tin nhắn lên đầu, sau đó đến các chat mặc định (Phòng ban -> Manager -> Khác)
     return [
       ...chattedConvs,
       ...defaultConvs,
     ];
   }, [conversations, filterType, unreadCounts, searchText, getChatPartner]);
 
-  const getImageUrl = (url) => {
-    if (!url || url === 'none') return null;
-    return url.startsWith('data:') || url.startsWith('http') ? url : `http://localhost:5000${url}`;
+  // ==================== COMPONENT: CUSTOM AVATAR ====================
+  const CustomAvatar = ({ partner, size = 48 }) => {
+    const [imgError, setImgError] = useState(false);
+
+    // Xác định URL ảnh: Nhóm thì dùng Base64 trực tiếp, User thì gọi API
+    const imageUrl = partner?.isGroup 
+      ? (partner.avatar && partner.avatar !== 'none' ? partner.avatar : null)
+      : getUserImageUrl(partner?._id);
+
+    // Nếu có URL và chưa bị lỗi tải -> Hiển thị ảnh
+    if (imageUrl && !imgError) {
+      return (
+        <img
+          src={imageUrl}
+          alt={partner?.name || partner?.fullName}
+          onError={() => setImgError(true)}
+          className="rounded-full object-cover border-2 border-black bg-white"
+          style={{ width: size, height: size }}
+        />
+      );
+    }
+
+    // Nếu không có ảnh (hoặc ảnh lỗi) -> Nền xanh, viền đen
+    return (
+      <div 
+        className="rounded-full bg-brand-mint border-2 border-black flex items-center justify-center text-black font-bold"
+        style={{ width: size, height: size, fontSize: size * 0.4 }}
+      >
+        {partner?.isGroup ? (
+          <Users size={size * 0.5} />
+        ) : (partner?.name || partner?.fullName) ? (
+          (partner.name || partner.fullName).charAt(0).toUpperCase()
+        ) : (
+          <User size={size * 0.5} />
+        )}
+      </div>
+    );
   };
 
   // ==================== RENDER ITEM ====================
@@ -205,23 +230,9 @@ export default function ChatSidebar({
         }`}
       >
         <div className="relative flex-shrink-0">
-          {partner?.avatar ? (
-            <img
-              src={getImageUrl(partner.avatar)}
-              alt={partner.name || partner.fullName}
-              className="w-12 h-12 rounded-full object-cover border-2 border-black"
-            />
-          ) : (
-            <div className="w-12 h-12 rounded-full bg-brand-mint text-black flex items-center justify-center font-bold text-lg border-2 border-black">
-              {partner?.isGroup ? (
-                <Users className="w-6 h-6" />
-              ) : (partner?.name || partner?.fullName) ? (
-                (partner.name || partner.fullName).charAt(0).toUpperCase()
-              ) : (
-                <User className="w-5 h-5" />
-              )}
-            </div>
-          )}
+          {/* SỬ DỤNG CUSTOM AVATAR THAY VÌ ANT DESIGN */}
+          <CustomAvatar partner={partner} size={48} />
+          
           {!partner?.isGroup && partner?._id && (
             <span
               className={`absolute bottom-0 right-0 w-3.5 h-3.5 rounded-full border-2 border-white ${
@@ -348,13 +359,15 @@ export default function ChatSidebar({
                 onClick={() => handleSelectAdmin(admin._id)}
                 className="flex items-center gap-3 p-3 rounded-xl cursor-pointer hover:bg-gray-100 border border-transparent hover:border-gray-200 transition-colors"
               >
-                <Avatar 
-                  src={getImageUrl(admin.avatar)} 
-                  size={40}
-                  className="border border-gray-200"
-                >
-                  {admin.fullName?.charAt(0).toUpperCase()}
-                </Avatar>
+                {/* SỬ DỤNG CUSTOM AVATAR CHO ADMIN */}
+                <CustomAvatar 
+                  partner={{ 
+                    _id: admin._id, 
+                    fullName: admin.fullName, 
+                    isGroup: false 
+                  }} 
+                  size={40} 
+                />
                 <div className="flex-1">
                   <p className="font-bold text-sm text-black">{admin.fullName}</p>
                   <p className="text-xs text-gray-500">Quản trị viên</p>
