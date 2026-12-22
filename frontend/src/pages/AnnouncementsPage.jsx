@@ -471,7 +471,7 @@ export default function CompanyAnnouncementPage() {
                     icon={<Users size={16}/>}
                     className="font-semibold"
                   >
-                    Read Receipts ({selectedAnnouncement.readBy?.length || 0})
+                    Read Receipts 
                   </Button>
                 ) : <div></div>}
                 <Button 
@@ -517,15 +517,15 @@ export default function CompanyAnnouncementPage() {
             </Form.Item>
           </div>
 
-          <Form.Item name="pinned" valuePropName="checked" className="mb-0 bg-[#F5F8F6] p-4 rounded-lg border border-[#E4EAE6]">
-            <div className="flex items-center gap-3">
+          <div className="mb-0 flex items-center gap-3 bg-[#F5F8F6] p-4 rounded-lg border border-[#E4EAE6]">
+            <Form.Item name="pinned" valuePropName="checked" noStyle>
               <Switch />
-              <div>
-                <p className="font-bold text-sm text-black">Pin this announcement</p>
-                <p className="text-xs text-gray-500">Show this announcement at the top of the list.</p>
-              </div>
+            </Form.Item>
+            <div>
+              <p className="font-bold text-sm text-black">Pin this announcement</p>
+              <p className="text-xs text-gray-500">Show this announcement at the top of the list.</p>
             </div>
-          </Form.Item>
+          </div>
 
           <div className="flex justify-end gap-3 mt-8">
             <Button size="large" onClick={() => setIsCreateOpen(false)} className="rounded-xl font-bold px-6">Cancel</Button>
