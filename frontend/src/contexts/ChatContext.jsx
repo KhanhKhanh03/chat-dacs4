@@ -117,44 +117,7 @@ export const ChatProvider = ({ children }) => {
     }
   }, [user, fetchConversations]);
 
-  // Trong file ChatContext.jsx
-
-  // ==================== MỞ CONVERSATION ====================
-  const openConversation = useCallback(
-    async (conversation) => {
-      if (!conversation) return;
-      
-      const convId = typeof conversation === 'string' ? conversation : conversation._id;
-      if (!convId) return;
-
-      setActiveConversation(conversation);
-      activeConvRef.current = conversation;
-
-      if (socket && isConnected) {
-        socket.emit('conversation:join', { conversationId: convId });
-      }
-
-      if (!messages[convId] || messages[convId].length === 0) {
-        setLoadingMessages(true);
-        try {
-          const res = await chatApi.getMessages(convId, { limit: 30 });
-          const msgs = res.data?.messages || res.data || [];
-          setMessages((prev) => ({ ...prev, [convId]: msgs }));
-        } catch (err) {
-          console.error('❌ Lỗi fetch messages:', err);
-          setError(err.response?.data?.message || 'Không thể tải tin nhắn');
-        } finally {
-          setLoadingMessages(false);
-        }
-      }
-
-      // KHÔNG CẬP NHẬT lastReadAt Ở ĐÂY NỮA
-      // Để ChatWindow tự gọi khi người dùng thực sự cuộn xuống đọc.
-    },
-    [socket, isConnected, messages]
-  );
-
-  // ==================== HÀM ĐÁNH DẤU ĐÃ ĐỌC (GỌI TỪ CHATWINDOW) ====================
+  // ==================== HÀM ĐÁNH DẤU ĐÃ ĐỌC (KHAI BÁO TRƯỚC KHI DÙNG) ====================
   const markConversationRead = useCallback(async (conversationId) => {
     const convId = typeof conversationId === 'string' ? conversationId : conversationId?._id;
     if (!convId) return;
@@ -201,6 +164,41 @@ export const ChatProvider = ({ children }) => {
       console.error('❌ Lỗi markAsRead:', err);
     }
   }, [user]);
+
+  // ==================== MỞ CONVERSATION ====================
+  const openConversation = useCallback(
+    async (conversation) => {
+      if (!conversation) return;
+      
+      const convId = typeof conversation === 'string' ? conversation : conversation._id;
+      if (!convId) return;
+
+      setActiveConversation(conversation);
+      activeConvRef.current = conversation;
+
+      if (socket && isConnected) {
+        socket.emit('conversation:join', { conversationId: convId });
+      }
+
+      if (!messages[convId] || messages[convId].length === 0) {
+        setLoadingMessages(true);
+        try {
+          const res = await chatApi.getMessages(convId, { limit: 30 });
+          const msgs = res.data?.messages || res.data || [];
+          setMessages((prev) => ({ ...prev, [convId]: msgs }));
+        } catch (err) {
+          console.error('❌ Lỗi fetch messages:', err);
+          setError(err.response?.data?.message || 'Không thể tải tin nhắn');
+        } finally {
+          setLoadingMessages(false);
+        }
+      }
+
+      // ĐÁNH DẤU ĐÃ ĐỌC NGAY KHI MỞ
+      await markConversationRead(convId);
+    },
+    [socket, isConnected, messages, markConversationRead]
+  );
 
   const openDirectChat = useCallback(async (userId) => {
     try {
@@ -458,7 +456,7 @@ export const ChatProvider = ({ children }) => {
     openConversation,
     openDirectChat,
     closeConversation,
-    markConversationRead, // <-- Xuất hàm ra để ChatWindow dùng
+    markConversationRead,
     sendMessage,
     sendFile,
     loadMoreMessages,
