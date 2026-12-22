@@ -1,5 +1,5 @@
-import { useState, useEffect } from 'react';
-import { Layout, Menu, Avatar, Dropdown, Badge, Input, Tooltip, Switch, Button } from 'antd';
+import { useState, useEffect, useRef, useCallback } from 'react';
+import { Layout, Menu, Avatar, Dropdown, Badge, Input, Tooltip, Switch, Button, Spin, message } from 'antd';
 import {
   MessageOutlined, ProjectOutlined, SettingOutlined, UserOutlined,
   SearchOutlined, BellOutlined, LogoutOutlined, DownOutlined, PlusOutlined,
@@ -8,17 +8,21 @@ import {
 import { Outlet, useNavigate, useLocation } from 'react-router-dom';
 import { useAuth } from '../contexts/AuthContext';
 import { useChat } from '../contexts/ChatContext';
+import { useSocket } from '../contexts/SocketContext';
 import chatApi from '../api/chatApi';
 import logoKoQo from '../assets/logo-koqo.png';
 import CreateGroupModal from '../components/chat/CreateGroupModal';
 
 const { Header, Sider, Content } = Layout;
 
+const API_BASE_URL = 'http://localhost:5000';
+
 export default function MainLayout() {
   const navigate = useNavigate();
   const location = useLocation();
   const { user, logout } = useAuth();
-  const { totalUnread, createGroup, fetchConversations } = useChat();
+  const { totalUnread, fetchConversations, openDirectChat } = useChat();
+  const { isUserOnline } = useSocket();
 
   // ==================== THEME ====================
   const [isDarkMode, setIsDarkMode] = useState(() => {
@@ -62,6 +66,70 @@ export default function MainLayout() {
     navigate('/chat');
   };
 
+  // ==================== GLOBAL SEARCH ====================
+  const [searchKeyword, setSearchKeyword] = useState('');
+  const [searchResults, setSearchResults] = useState([]);
+  const [searching, setSearching] = useState(false);
+  const [searchOpen, setSearchOpen] = useState(false);
+  const searchTimeoutRef = useRef(null);
+  const searchBoxRef = useRef(null);
+
+  // Debounce search
+  useEffect(() => {
+    if (!searchKeyword.trim()) {
+      setSearchResults([]);
+      setSearchOpen(false);
+      return;
+    }
+
+    clearTimeout(searchTimeoutRef.current);
+    searchTimeoutRef.current = setTimeout(async () => {
+      setSearching(true);
+      setSearchOpen(true);
+      try {
+        const res = await chatApi.searchUsers(searchKeyword.trim());
+        const users = res?.data?.users || res?.data || [];
+        // Loại bỏ chính mình
+        setSearchResults(users.filter((u) => u._id !== user?._id));
+      } catch (err) {
+        console.error('Lỗi tìm user:', err);
+        setSearchResults([]);
+      } finally {
+        setSearching(false);
+      }
+    }, 400);
+
+    return () => clearTimeout(searchTimeoutRef.current);
+  }, [searchKeyword, user]);
+
+  // Đóng dropdown khi click ra ngoài
+  useEffect(() => {
+    const handleClickOutside = (e) => {
+      if (searchBoxRef.current && !searchBoxRef.current.contains(e.target)) {
+        setSearchOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleClickOutside);
+    return () => document.removeEventListener('mousedown', handleClickOutside);
+  }, []);
+
+  // Click vào 1 kết quả → mở/tạo chat 1-1 + navigate sang trang chat
+  const handleSelectSearchUser = useCallback(
+    async (u) => {
+      try {
+        await openDirectChat(u._id);
+        setSearchKeyword('');
+        setSearchResults([]);
+        setSearchOpen(false);
+        navigate('/chat');
+      } catch (err) {
+        console.error('Lỗi mở chat:', err);
+        message.error('Không thể mở cuộc trò chuyện');
+      }
+    },
+    [openDirectChat, navigate]
+  );
+
   // ==================== LOGOUT ====================
   const handleLogout = () => {
     logout();
@@ -69,10 +137,10 @@ export default function MainLayout() {
   };
 
   // ==================== HELPERS ====================
-  // ⭐ Hàm lấy URL ảnh qua API giải mã (dùng cho user)
+  // Hàm lấy URL ảnh qua API giải mã (dùng cho user)
   const getImageUrl = (id, type = 'avatar') => {
     if (!id) return null;
-    return `http://localhost:5000/api/users/${id}/image/${type}?t=${new Date().getTime()}`;
+    return `${API_BASE_URL}/api/users/${id}/image/${type}?t=${new Date().getTime()}`;
   };
 
   // ==================== MENU ====================
@@ -186,16 +254,94 @@ export default function MainLayout() {
           }}
         >
           {/* Ô Tìm kiếm toàn cục */}
-          <div className="w-96">
+          <div className="w-96 relative" ref={searchBoxRef}>
             <Input
-              placeholder="Search colleagues, groups..."
+              value={searchKeyword}
+              onChange={(e) => setSearchKeyword(e.target.value)}
+              onFocus={() => searchKeyword.trim() && setSearchOpen(true)}
+              placeholder="Tìm đồng nghiệp (mọi phòng ban)..."
               prefix={<SearchOutlined className="text-gray-500 font-bold" />}
+              allowClear
               className={`rounded-xl py-2 px-4 border-2 ${
                 isDarkMode
                   ? 'bg-gray-800 border-gray-700 text-white'
                   : 'bg-brand-gray border-gray-200 hover:border-black focus:border-black'
               } transition-colors`}
             />
+
+            {/* Dropdown kết quả */}
+            {searchOpen && searchKeyword.trim() && (
+              <div
+                className={`absolute top-full left-0 right-0 mt-2 rounded-xl shadow-lg border overflow-hidden z-50 ${
+                  isDarkMode
+                    ? 'bg-gray-900 border-gray-700'
+                    : 'bg-white border-gray-200'
+                }`}
+              >
+                {searching ? (
+                  <div className="flex items-center justify-center py-3">
+                    <Spin size="small" />
+                  </div>
+                ) : searchResults.length === 0 ? (
+                  <div className="px-3 py-3 text-xs text-gray-400 text-center">
+                    Không tìm thấy đồng nghiệp nào
+                  </div>
+                ) : (
+                  <div className="max-h-80 overflow-y-auto custom-scrollbar">
+                    {searchResults.map((u) => (
+                      <div
+                        key={u._id}
+                        onClick={() => handleSelectSearchUser(u)}
+                        className={`flex items-center gap-3 px-3 py-2 cursor-pointer transition-colors ${
+                          isDarkMode ? 'hover:bg-gray-800' : 'hover:bg-brand-gray'
+                        }`}
+                      >
+                        {/* Avatar qua API giải mã, fallback chữ cái đầu */}
+                        <div className="relative flex-shrink-0">
+                          {u.avatar && u.avatar !== 'none' ? (
+                            <img
+                              src={getImageUrl(u._id, 'avatar')}
+                              alt={u.fullName}
+                              loading="lazy"
+                              onError={(e) => {
+                                e.currentTarget.style.display = 'none';
+                                e.currentTarget.nextSibling.style.display = 'flex';
+                              }}
+                              className="w-9 h-9 rounded-full object-cover border border-black bg-white"
+                            />
+                          ) : null}
+                          <div
+                            className="w-9 h-9 rounded-full bg-brand-mint flex items-center justify-center font-bold text-xs border border-black"
+                            style={{
+                              display: u.avatar && u.avatar !== 'none' ? 'none' : 'flex',
+                            }}
+                          >
+                            {u.fullName?.charAt(0)?.toUpperCase() || '?'}
+                          </div>
+                          {(u.isOnline || isUserOnline(u._id)) && (
+                            <span className="absolute bottom-0 right-0 w-2.5 h-2.5 rounded-full bg-green-500 border-2 border-white" />
+                          )}
+                        </div>
+
+                        {/* Tên + Phòng ban */}
+                        <div className="flex-1 min-w-0">
+                          <p
+                            className={`text-sm font-bold leading-tight truncate ${
+                              isDarkMode ? 'text-gray-100' : 'text-black'
+                            }`}
+                          >
+                            {u.fullName}
+                          </p>
+                          <p className="text-xs text-gray-500 leading-tight truncate mt-0.5">
+                            {u.department?.name || 'Chưa có phòng ban'}
+                          </p>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
           </div>
 
           {/* Icons & Avatar */}
@@ -235,9 +381,8 @@ export default function MainLayout() {
               arrow
             >
               <div className="flex items-center gap-2 cursor-pointer hover:bg-gray-100 py-1 px-2 rounded-lg transition">
-                {/* ⭐ SỬA: Sử dụng API giải mã ảnh thay vì user.avatar */}
-                <Avatar 
-                  src={getImageUrl(user?._id, 'avatar')} 
+                <Avatar
+                  src={getImageUrl(user?._id, 'avatar')}
                   className="border-2 border-black"
                 >
                   {user?.fullName?.charAt(0) || 'U'}

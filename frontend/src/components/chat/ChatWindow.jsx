@@ -6,6 +6,8 @@ import {
 import { Input, Spin, message as antdMessage, Tooltip, Modal } from 'antd';
 import EmojiPicker from 'emoji-picker-react';
 import MessageBubble from './MessageBubble';
+import DateSeparator from './DateSeparator';
+import { getDateKey, getDateLabel, isSameDay, isWithinMinutes } from '../../utils/dateLabel';
 import { useChat } from '../../contexts/ChatContext';
 import { useSocket } from '../../contexts/SocketContext';
 import { useAuth } from '../../contexts/AuthContext';
@@ -39,8 +41,8 @@ export default function ChatWindow({
   const [inputText, setInputText] = useState('');
   const [isSearchOpen, setIsSearchOpen] = useState(false);
   const [searchMessageText, setSearchMessageText] = useState('');
-  const [matchIndices, setMatchIndices] = useState([]); 
-  const [currentMatchIndex, setCurrentMatchIndex] = useState(0); 
+  const [matchIndices, setMatchIndices] = useState([]);
+  const [currentMatchIndex, setCurrentMatchIndex] = useState(0);
 
   const [pendingFile, setPendingFile] = useState(null);
   const [uploading, setUploading] = useState(false);
@@ -57,7 +59,7 @@ export default function ChatWindow({
   const [isSummarizing, setIsSummarizing] = useState(false);
   const [summaryModalOpen, setSummaryModalOpen] = useState(false);
   const [summaryText, setSummaryText] = useState('');
-  const [aiSearchAnswer, setAiSearchAnswer] = useState(null); 
+  const [aiSearchAnswer, setAiSearchAnswer] = useState(null);
   const [isAiSearching, setIsAiSearching] = useState(false);
 
   const messagesEndRef = useRef(null);
@@ -65,11 +67,18 @@ export default function ChatWindow({
   const fileInputRef = useRef(null);
   const firstUnreadRef = useRef(null);
   const typingTimeoutRef = useRef(null);
-  const emojiPickerRef = useRef(null); 
+  const emojiPickerRef = useRef(null);
   const prevMessageCount = useRef(0);
   const readTriggeredRef = useRef(null);
 
   const convId = conversation?._id;
+
+  // ==================== ĐÁNH DẤU ĐÃ ĐỌC NGAY KHI MỞ CONVERSATION ====================
+  useEffect(() => {
+    if (convId) {
+      markConversationRead(convId);
+    }
+  }, [convId, markConversationRead]);
 
   // Đóng bảng Emoji khi click ra ngoài
   useEffect(() => {
@@ -88,6 +97,68 @@ export default function ChatWindow({
     return messages[convId] || [];
   }, [convId, messages]);
 
+  // ⭐ Mảng hiển thị: chèn DateSeparator khi đổi ngày + tính cờ gộp cụm (đầu/cuối)
+  const displayItems = useMemo(() => {
+    const items = [];
+    let prevMsg = null;
+    let prevDateKey = null;
+
+    currentMessages.forEach((msg, index) => {
+      const dateKey = getDateKey(msg.createdAt);
+
+      // 1. Chèn date separator khi sang ngày mới
+      if (dateKey && dateKey !== prevDateKey) {
+        items.push({
+          kind: 'separator',
+          key: `sep-${dateKey}`,
+          label: getDateLabel(msg.createdAt),
+        });
+        prevDateKey = dateKey;
+      }
+
+      // 2. Tính gộp cụm: cùng người gửi + cùng ngày + < 5 phút
+      //    Tin hệ thống / đã thu hồi luôn tách riêng (đầu & cuối cụm)
+      const senderId = msg.senderId?._id || msg.senderId || msg.sender?._id;
+      const prevSenderId = prevMsg
+        ? (prevMsg.senderId?._id || prevMsg.senderId || prevMsg.sender?._id)
+        : null;
+
+      const isSystemOrRevoked = msg.deleted || msg.type === 'system';
+      const prevIsSystemOrRevoked = prevMsg
+        ? (prevMsg.deleted || prevMsg.type === 'system')
+        : false;
+
+      const isFirstInGroup =
+        isSystemOrRevoked ||
+        prevIsSystemOrRevoked ||
+        !prevMsg ||
+        String(prevSenderId) !== String(senderId) ||
+        !isSameDay(prevMsg.createdAt, msg.createdAt) ||
+        !isWithinMinutes(prevMsg.createdAt, msg.createdAt, 5);
+
+      items.push({
+        kind: 'message',
+        message: msg,
+        index,
+        isFirstInGroup,
+        isLastInGroup: true, // tạm gán, sẽ tính lại ở bước 3
+      });
+
+      prevMsg = msg;
+    });
+
+    // 3. Đánh dấu isLastInGroup: tin là cuối cụm nếu item kế tiếp
+    //    không phải message, hoặc là đầu cụm mới
+    for (let i = 0; i < items.length; i++) {
+      if (items[i].kind !== 'message') continue;
+      const next = items[i + 1];
+      const nextIsMessage = next && next.kind === 'message';
+      items[i].isLastInGroup = !nextIsMessage || next.isFirstInGroup;
+    }
+
+    return items;
+  }, [currentMessages]);
+
   // ==================== SOCKET: JOIN ROOM, TYPING, PIN & DELIVERED/READ ====================
   useEffect(() => {
     if (!socket || !isConnected || !convId) return;
@@ -96,7 +167,7 @@ export default function ChatWindow({
 
     const handleTyping = ({ conversationId, userId, isTyping, fullName }) => {
       if (conversationId !== convId || userId === currentUser?._id) return;
-      
+
       setTypingUsers((prev) => {
         if (isTyping) {
           if (prev.some((u) => u.userId === userId)) return prev;
@@ -184,7 +255,7 @@ export default function ChatWindow({
     }) || null;
   }, [convId, messages, conversation, currentUser]);
 
-  // ==================== ĐÁNH DẤU ĐỌC ====================
+  // ==================== ĐÁNH DẤU ĐỌC KHI TIN ĐẦU TIÊN THỰC SỰ HIỂN THỊ ====================
   useEffect(() => {
     if (
       !convId ||
@@ -207,7 +278,9 @@ export default function ChatWindow({
 
         readTriggeredRef.current = unreadMessageId;
         observer.disconnect();
+
         markConversationRead(convId);
+        setShowJumpToUnread(false);
       },
       {
         root: messagesContainerRef.current,
@@ -290,14 +363,14 @@ export default function ChatWindow({
       return;
     }
     if (!inputText.trim()) return;
-    
+
     const text = inputText.trim();
     const currentReplyId = replyingTo?._id;
-    
+
     setInputText('');
     setShowEmoji(false);
     setReplyingTo(null);
-    
+
     try {
       await sendMessage(convId, text, currentReplyId);
       if (isSearchOpen) setIsSearchOpen(false);
@@ -404,8 +477,7 @@ export default function ChatWindow({
   const partnerOnline = chatPartner?.isGroup ? true : partnerId ? isUserOnline(partnerId) : false;
   const displayName = chatPartner?.name || chatPartner?.fullName || 'Người dùng';
 
-  // Lấy URL avatar cho header
-  const headerAvatarUrl = chatPartner?.isGroup 
+  const headerAvatarUrl = chatPartner?.isGroup
     ? (chatPartner.avatar && chatPartner.avatar !== 'none' ? getImageUrl(chatPartner.avatar) : null)
     : getUserImageUrl(chatPartner?._id);
 
@@ -419,17 +491,15 @@ export default function ChatWindow({
               className={`relative ${!chatPartner?.isGroup ? 'cursor-pointer' : ''}`}
               onClick={() => !chatPartner?.isGroup && onOpenProfile?.(chatPartner)}
             >
-              {/* SỬ DỤNG API CHO USER, BASE64 CHO GROUP */}
               {headerAvatarUrl ? (
-                <img 
-                  src={headerAvatarUrl} 
+                <img
+                  src={headerAvatarUrl}
                   alt={displayName}
                   onError={(e) => { e.target.style.display = 'none'; e.target.nextSibling.style.display = 'flex'; }}
-                  className="w-10 h-10 rounded-full object-cover border-2 border-black bg-white" 
+                  className="w-10 h-10 rounded-full object-cover border-2 border-black bg-white"
                 />
               ) : null}
-              
-              {/* Fallback */}
+
               <div className={`w-10 h-10 rounded-full bg-brand-mint text-black flex items-center justify-center font-bold border-2 border-black text-lg ${headerAvatarUrl ? 'hidden' : 'flex'}`}>
                 {chatPartner?.isGroup ? <Users className="w-5 h-5" /> : displayName.charAt(0).toUpperCase()}
               </div>
@@ -481,7 +551,7 @@ export default function ChatWindow({
                 <Search className="w-5 h-5" />
               </button>
             </Tooltip>
-            
+
             <Tooltip title="Thông tin">
               <button onClick={onToggleRightPanel} className={`p-2 rounded-full transition-colors ${isRightPanelOpen ? 'text-brand-mint' : 'text-gray-500 hover:bg-brand-gray'}`}>
                 <Info className="w-5 h-5" />
@@ -492,7 +562,7 @@ export default function ChatWindow({
 
         {/* THANH GHIM TIN NHẮN */}
         {pinnedMessages.length > 0 && (
-          <div 
+          <div
             className="bg-yellow-50 border-t border-yellow-200 px-6 py-2 flex items-center justify-between cursor-pointer hover:bg-yellow-100 transition"
             onClick={() => setShowPinnedModal(true)}
           >
@@ -520,9 +590,9 @@ export default function ChatWindow({
                 allowClear
                 className="flex-1 rounded-lg border-gray-300"
               />
-              
-              <button 
-                onClick={handleAiSearch} 
+
+              <button
+                onClick={handleAiSearch}
                 disabled={isAiSearching}
                 className="bg-purple-600 text-white px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 hover:bg-purple-700 transition disabled:opacity-50 shrink-0"
               >
@@ -569,25 +639,38 @@ export default function ChatWindow({
         {loadingMessages ? (
           <div className="flex justify-center py-8 h-full items-center"><Spin /></div>
         ) : currentMessages.length > 0 ? (
-          currentMessages.map((msg, index) => {
+          displayItems.map((item) => {
+            // ===== DATE SEPARATOR =====
+            if (item.kind === 'separator') {
+              return <DateSeparator key={item.key} label={item.label} />;
+            }
+
+            // ===== MESSAGE =====
+            const { message: msg, index, isFirstInGroup, isLastInGroup } = item;
             const isFirstUnread = firstUnreadMessage && msg._id === firstUnreadMessage._id;
-            const isMatch = searchMessageText.trim() && msg.content?.toLowerCase().includes(searchMessageText.toLowerCase()) && !msg.deleted;
-            const isCurrentMatch = matchIndices.length > 0 && matchIndices[currentMatchIndex] === index;
+            const isMatch =
+              searchMessageText.trim() &&
+              msg.content?.toLowerCase().includes(searchMessageText.toLowerCase()) &&
+              !msg.deleted;
+            const isCurrentMatch =
+              matchIndices.length > 0 && matchIndices[currentMatchIndex] === index;
 
             return (
               <div key={msg._id} id={`msg-${msg._id}`} ref={isFirstUnread ? firstUnreadRef : null}>
                 {isFirstUnread && !isSearchOpen && (
                   <div className="flex items-center gap-3 my-4">
-                    <div className="flex-1 h-px bg-black/20" /> 
+                    <div className="flex-1 h-px bg-black/20" />
                     <span className="text-[11px] bg-black text-white font-bold px-3 py-1 rounded-full shadow-sm">Tin nhắn chưa đọc</span>
-                    <div className="flex-1 h-px bg-black/20" /> 
+                    <div className="flex-1 h-px bg-black/20" />
                   </div>
                 )}
-                
+
                 <MessageBubble
                   message={msg}
                   isMine={(msg.senderId?._id || msg.senderId || msg.sender?._id) === currentUser?._id}
                   showAvatar={chatPartner?.isGroup}
+                  isFirstInGroup={isFirstInGroup}
+                  isLastInGroup={isLastInGroup}
                   isHighlighted={isCurrentMatch}
                   isSearchMatch={!!isMatch}
                   onReply={() => setReplyingTo(msg)}
@@ -607,8 +690,8 @@ export default function ChatWindow({
 
       {/* Nút "Jump to unread" */}
       {showJumpToUnread && !isSearchOpen && (
-        <button 
-          onClick={jumpToFirstUnread} 
+        <button
+          onClick={jumpToFirstUnread}
           className="absolute bottom-24 right-6 bg-black text-brand-mint px-4 py-2 rounded-full shadow-lg flex items-center gap-2 text-xs font-bold hover:bg-gray-800 transition z-20 animate-bounce"
         >
           <ArrowUp className="w-4 h-4" /> Tin chưa đọc
@@ -617,17 +700,17 @@ export default function ChatWindow({
 
       {/* ================= INPUT ================= */}
       <div className="p-4 bg-white border-t border-gray-200 flex-shrink-0 relative">
-        
+
         {replyingTo && (
           <div className="mb-2 flex items-center gap-2 bg-blue-50 border-l-4 border-blue-500 px-3 py-2 rounded-r-lg shadow-sm">
             <div className="flex-1 min-w-0">
               <p className="text-xs font-bold text-blue-700 flex items-center gap-1">
-                <Reply className="w-3 h-3" /> 
+                <Reply className="w-3 h-3" />
                 Trả lời {((replyingTo.senderId?._id || replyingTo.senderId) === currentUser?._id) ? 'chính mình' : (replyingTo.senderId?.fullName || chatPartner?.name || 'Ai đó')}
               </p>
               <p className="text-xs text-gray-600 truncate">
-                {replyingTo.type === 'file' ? '📎 File đính kèm' : 
-                 replyingTo.type === 'image' ? '🖼️ Hình ảnh' : 
+                {replyingTo.type === 'file' ? '📎 File đính kèm' :
+                 replyingTo.type === 'image' ? '🖼️ Hình ảnh' :
                  replyingTo.content || 'Tin nhắn'}
               </p>
             </div>
@@ -648,24 +731,24 @@ export default function ChatWindow({
         <div className="flex items-center gap-2 bg-brand-gray border-2 border-gray-200 rounded-2xl px-3 py-2 focus-within:border-black transition-all shadow-sm relative">
           <button onClick={() => fileInputRef.current?.click()} className="text-gray-500 hover:text-black transition" disabled={uploading}><Paperclip className="w-5 h-5" /></button>
           <input ref={fileInputRef} type="file" onChange={handleFileSelect} className="hidden" />
-          
+
           <input
             type="text" value={inputText} onChange={handleInputChange} onKeyDown={handleKeyDown}
             placeholder={replyingTo ? `Trả lời ${replyingTo.senderId?.fullName || 'tin nhắn'}...` : "Nhập tin nhắn..."}
             className="flex-1 bg-transparent outline-none text-sm text-black placeholder-gray-500 font-medium" disabled={uploading}
           />
-          
+
           <div className="relative flex items-center" ref={emojiPickerRef}>
-            <button 
-              onClick={() => setShowEmoji(!showEmoji)} 
+            <button
+              onClick={() => setShowEmoji(!showEmoji)}
               className={`transition ${showEmoji ? 'text-yellow-500' : 'text-gray-500 hover:text-black'}`}
             >
               <Smile className="w-5 h-5" />
             </button>
             {showEmoji && (
               <div className="absolute bottom-12 right-0 z-50 shadow-2xl rounded-lg overflow-hidden border border-gray-200">
-                <EmojiPicker 
-                  onEmojiClick={onEmojiClick} 
+                <EmojiPicker
+                  onEmojiClick={onEmojiClick}
                   searchDisabled={true}
                   skinTonesDisabled={true}
                   height={350}
@@ -703,13 +786,13 @@ export default function ChatWindow({
         <div className="max-h-96 overflow-y-auto custom-scrollbar space-y-3 mt-4">
           {pinnedMessages.map((msg) => (
             <div key={msg._id} className="flex gap-3 bg-yellow-50/50 p-3 rounded-lg border border-yellow-100">
-               <div className="w-8 h-8 rounded-full bg-gray-200 shrink-0 overflow-hidden">
-                 {msg.senderId?.avatar ? <img src={getImageUrl(msg.senderId.avatar)} className="w-full h-full object-cover" /> : <div className="w-full h-full flex items-center justify-center text-xs font-bold text-gray-500">{msg.senderId?.fullName?.charAt(0)}</div>}
-               </div>
-               <div className="flex-1 min-w-0">
-                 <p className="text-xs font-bold text-gray-700">{msg.senderId?.fullName || 'Ai đó'}</p>
-                 <p className="text-sm text-gray-800 mt-0.5 whitespace-pre-wrap">{msg.content || '[File/Ảnh]'}</p>
-               </div>
+              <div className="w-8 h-8 rounded-full bg-gray-200 shrink-0 overflow-hidden">
+                {msg.senderId?.avatar ? <img src={getImageUrl(msg.senderId.avatar)} className="w-full h-full object-cover" /> : <div className="w-full h-full flex items-center justify-center text-xs font-bold text-gray-500">{msg.senderId?.fullName?.charAt(0)}</div>}
+              </div>
+              <div className="flex-1 min-w-0">
+                <p className="text-xs font-bold text-gray-700">{msg.senderId?.fullName || 'Ai đó'}</p>
+                <p className="text-sm text-gray-800 mt-0.5 whitespace-pre-wrap">{msg.content || '[File/Ảnh]'}</p>
+              </div>
             </div>
           ))}
         </div>

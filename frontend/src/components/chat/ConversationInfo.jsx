@@ -153,7 +153,6 @@ export default function ConversationInfo({
   }, [convId, activeTab, loadMedia]);
 
   // ==================== GROUP ACTIONS ====================
-  
   const handleChangeAvatar = async (e) => {
     const file = e.target.files?.[0];
     if (!file || !convId) return;
@@ -247,6 +246,29 @@ export default function ConversationInfo({
     ? getUserImageUrl(chatPartner?._id) 
     : (conversation?.avatar && conversation.avatar !== 'none' ? getImageUrl(conversation.avatar) : null);
 
+  // ==================== DOWNLOAD FILE ====================
+  const handleDownloadFile = async (message) => {
+    try {
+      // Gọi API tải file (có kèm token)
+      const res = await axiosClient.get(`/chat/files/${message._id}/download`, {
+        responseType: 'blob',
+      });
+      
+      // Tạo URL blob và tải xuống
+      const url = window.URL.createObjectURL(new Blob([res.data]));
+      const link = document.createElement('a');
+      link.href = url;
+      link.setAttribute('download', message.fileName || 'file');
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      window.URL.revokeObjectURL(url);
+    } catch (err) {
+      console.error('Lỗi tải file:', err);
+      antdMessage.error('Không thể tải file này!');
+    }
+  };
+
   // ==================== RENDER TABS CONTENT ====================
   const mediaTabContent = (type) => {
     const list = type === 'files' ? files : type === 'images' ? images : links;
@@ -316,16 +338,14 @@ export default function ConversationInfo({
       );
     }
 
+    // RENDER TAB FILE (DÙNG BUTTON VÀ GỌI API TẢI FILE)
     return (
       <div className="p-3 space-y-2">
         {list.map((m) => (
-          <a
+          <button
             key={m._id}
-            href={getImageUrl(m.fileUrl)}
-            target="_blank"
-            rel="noopener noreferrer"
-            download={m.fileName}
-            className="flex items-center gap-2 p-2.5 rounded-xl hover:bg-gray-50 transition border border-gray-200 bg-white shadow-sm group"
+            onClick={() => handleDownloadFile(m)}
+            className="w-full flex items-center gap-2 p-2.5 rounded-xl hover:bg-gray-50 transition border border-gray-200 bg-white shadow-sm group text-left"
           >
             <div className="bg-gray-100 p-2 rounded-lg text-gray-500 group-hover:bg-gray-200 transition">
               <FileText className="w-5 h-5" />
@@ -337,7 +357,7 @@ export default function ConversationInfo({
               </p>
             </div>
             <Download className="w-4 h-4 text-gray-400 flex-shrink-0" />
-          </a>
+          </button>
         ))}
       </div>
     );

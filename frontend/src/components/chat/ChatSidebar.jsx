@@ -99,18 +99,41 @@ export default function ChatSidebar({
   const filteredConversations = useMemo(() => {
     let list = [...conversations];
 
+    // 1. SẮP XẾP ĐỂ CONVERSATION CÓ TIN NHẮN LÊN TRƯỚC (ƯU TIÊN KHI GỘP)
+    list.sort((a, b) => {
+      if (a.lastMessage && !b.lastMessage) return -1;
+      if (!a.lastMessage && b.lastMessage) return 1;
+      return 0;
+    });
+
+    // 2. GỘP CONVERSATION THEO ID NGƯỜI DÙNG (TRÁNH LẶP)
     const uniqueMap = new Map();
     list.forEach((conv) => {
-      const key = (conv.type === 'company' && conv.department) 
-        ? `dept_${conv.department._id || conv.department}` 
-        : conv._id;
-      
+      // Xác định key để gộp
+      let key;
+      if (conv.type === 'group' || conv.type === 'company') {
+        key = conv._id; // Group giữ nguyên ID
+      } else {
+        // Chat 1-1: Gộp theo ID của người kia
+        let partnerId = conv.otherUser?._id;
+        if (!partnerId) {
+          const members = conv.members || [];
+          const partner = members.find((m) => {
+            const id = m.user?._id || m.user || m._id;
+            return id !== currentUser?._id;
+          });
+          partnerId = partner?.user?._id || partner?.user || partner?._id;
+        }
+        key = partnerId || conv._id;
+      }
+
       if (!uniqueMap.has(key)) {
         uniqueMap.set(key, conv);
       }
     });
     list = Array.from(uniqueMap.values());
 
+    // 3. LỌC THEO FILTER TYPE
     if (filterType === 'unread') {
       list = list.filter((c) => (unreadCounts[c._id] || c.unreadCount || 0) > 0);
     }
@@ -122,6 +145,7 @@ export default function ChatSidebar({
       });
     }
 
+    // 4. LỌC THEO SEARCH TEXT
     if (searchText.trim()) {
       const q = searchText.toLowerCase();
       list = list.filter((c) => {
@@ -130,6 +154,7 @@ export default function ChatSidebar({
       });
     }
 
+    // 5. SẮP XẾP LẠI LẦN CUỐI (theo lastMessageAt và logic ưu tiên)
     const chattedConvs = list.filter((c) => !!c.lastMessage)
       .sort((a, b) => new Date(b.lastMessageAt || 0) - new Date(a.lastMessageAt || 0));
 
@@ -152,7 +177,7 @@ export default function ChatSidebar({
       ...chattedConvs,
       ...defaultConvs,
     ];
-  }, [conversations, filterType, unreadCounts, searchText, getChatPartner]);
+  }, [conversations, filterType, unreadCounts, searchText, getChatPartner, currentUser]);
 
   // ==================== COMPONENT: CUSTOM AVATAR ====================
   const CustomAvatar = ({ partner, size = 48 }) => {
@@ -230,7 +255,6 @@ export default function ChatSidebar({
         }`}
       >
         <div className="relative flex-shrink-0">
-          {/* SỬ DỤNG CUSTOM AVATAR THAY VÌ ANT DESIGN */}
           <CustomAvatar partner={partner} size={48} />
           
           {!partner?.isGroup && partner?._id && (
@@ -271,8 +295,12 @@ export default function ChatSidebar({
           </p>
         </div>
 
+        {/* BADGE UNREAD - MÀU ĐEN, CHỮ XANH LÁ */}
         {unread > 0 && (
-          <div className="flex-shrink-0 w-5 h-5 rounded-full bg-black text-brand-mint text-[10px] flex items-center justify-center font-bold">
+          <div 
+            className="flex-shrink-0 w-5 h-5 rounded-full flex items-center justify-center font-bold text-[10px]"
+            style={{ backgroundColor: '#000000', color: '#90EE90' }}
+          >
             {unread > 99 ? '99+' : unread}
           </div>
         )}
@@ -359,7 +387,6 @@ export default function ChatSidebar({
                 onClick={() => handleSelectAdmin(admin._id)}
                 className="flex items-center gap-3 p-3 rounded-xl cursor-pointer hover:bg-gray-100 border border-transparent hover:border-gray-200 transition-colors"
               >
-                {/* SỬ DỤNG CUSTOM AVATAR CHO ADMIN */}
                 <CustomAvatar 
                   partner={{ 
                     _id: admin._id, 

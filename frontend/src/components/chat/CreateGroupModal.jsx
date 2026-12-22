@@ -1,12 +1,59 @@
-import { useState, useEffect, useMemo, useCallback, useRef } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import {
-  Modal, Input, Button, Avatar, Tag, message as antdMessage, Spin, Empty,
+  Modal, Input, Button, Tag, message as antdMessage, Spin,
 } from 'antd';
 import { Search, Users, X, Check, Upload, Loader2 } from 'lucide-react';
 import { useAuth } from '../../contexts/AuthContext';
 import chatApi from '../../api/chatApi';
 
 const { TextArea } = Input;
+
+// Base URL backend (khớp với axiosClient / SocketContext)
+const API_BASE_URL = 'http://localhost:5000';
+
+/**
+ * Lấy URL ảnh đại diện của user qua API giải mã.
+ * Avatar trong DB là base64 đã mã hóa (cryptoService.encryptFile)
+ * → không dùng trực tiếp được, phải gọi API giải mã.
+ */
+const getUserImageUrl = (userId) => {
+  if (!userId) return null;
+  return `${API_BASE_URL}/api/users/${userId}/image/avatar`;
+};
+
+/**
+ * Avatar user dùng trong modal tạo nhóm.
+ * - Nếu user không có avatar ('none') → hiển thị chữ cái đầu (không gọi API).
+ * - Nếu có avatar → gọi API giải mã; nếu ảnh lỗi → fallback chữ cái đầu.
+ */
+function UserAvatar({ user, size = 32 }) {
+  const [imgError, setImgError] = useState(false);
+
+  const hasAvatar = user?.avatar && user.avatar !== 'none';
+  const imageUrl = hasAvatar ? getUserImageUrl(user._id) : null;
+
+  if (imageUrl && !imgError) {
+    return (
+      <img
+        src={imageUrl}
+        alt={user?.fullName || 'avatar'}
+        loading="lazy"
+        onError={() => setImgError(true)}
+        className="rounded-full object-cover border border-black bg-white flex-shrink-0"
+        style={{ width: size, height: size }}
+      />
+    );
+  }
+
+  return (
+    <div
+      className="rounded-full bg-brand-mint flex items-center justify-center font-bold text-xs border border-black flex-shrink-0"
+      style={{ width: size, height: size, fontSize: size * 0.4 }}
+    >
+      {user?.fullName?.charAt(0)?.toUpperCase() || '?'}
+    </div>
+  );
+}
 
 /**
  * CreateGroupModal — Modal tạo nhóm dự án
@@ -107,7 +154,7 @@ export default function CreateGroupModal({ open, onClose, onCreated }) {
     e.target.value = '';
   };
 
-    const validate = () => {
+  const validate = () => {
     const errs = {};
     if (!name.trim()) errs.name = 'Vui lòng nhập tên nhóm';
     else if (name.trim().length > 100) errs.name = 'Tên nhóm tối đa 100 ký tự';
@@ -315,16 +362,7 @@ export default function CreateGroupModal({ open, onClose, onCreated }) {
                     onClick={() => handleSelectMember(u)}
                     className="flex items-center gap-3 p-2 hover:bg-brand-gray cursor-pointer transition"
                   >
-                    {u.avatar && u.avatar !== 'none' ? (
-                      <img
-                        src={u.avatar}
-                        className="w-8 h-8 rounded-full object-cover"
-                      />
-                    ) : (
-                      <div className="w-8 h-8 rounded-full bg-brand-mint flex items-center justify-center font-bold text-xs border border-black">
-                        {u.fullName?.charAt(0)}
-                      </div>
-                    )}
+                    <UserAvatar user={u} size={32} />
                     <div className="flex-1 min-w-0">
                       <p className="text-sm font-bold text-black truncate">
                         {u.fullName}
