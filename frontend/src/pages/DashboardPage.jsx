@@ -140,7 +140,7 @@ const formattedConversations = useMemo(() => {
                 <span className="h-1.5 w-1.5 rounded-full bg-[#a3f36b]" /> {todayFormatted}
               </div>
               <h2 className="text-[25px] font-bold tracking-tight sm:text-[30px]">
-                Good morning, {user?.fullName || 'User'} <span>👋</span>
+                Good afternoon, {user?.fullName || 'User'} <span>👋</span>
               </h2>
               <p className="mt-2 max-w-xl text-xs leading-6 text-white/55 sm:text-sm">
                 Here’s what’s happening across your workspace today. Let’s make it a productive one.
